@@ -4,7 +4,7 @@
 
 ## 1. OBS 挂载
 
-四台容器使用同一份权重和代码。在部署页面的「模型配置」挂载公共权重，并在三个单元各自的「文件存储挂载」中挂载同一份代码。
+四台容器使用同一份权重和代码。在部署页面的「模型配置」挂载公共权重，并在三个单元各自的「文件存储挂载」中挂载同一份代码。把下表中的 `<OBS_BUCKET>` 替换为本次部署选用的 OBS 桶名。
 
 | ModelArts 页面项 | OBS 地址 | 容器挂载路径 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 
 权重来源为 `Eco-Tech/GLM-5.3-Flash-w8a8`。将模型目录的内容直接放入权重前缀，使容器能读取 `/weight/config.json`、权重索引和 `/weight/*.safetensors`。把本地 [scripts/](scripts/) 内的文件直接上传到代码前缀，使容器能读取 `/code/start.sh`、`/code/check.sh`、`/code/launch_online_dp.py` 和其余配套文件。入口使用 Bash，OBS 文件可读即可。 [GLM-5.3-Flash W8A8 权重](https://www.modelscope.cn/models/Eco-Tech/GLM-5.3-Flash-w8a8)
 
-控制台如果分开选择桶和目录，两处桶均选 `<OBS_BUCKET>`。权重目录选 `models/GLM-5.3-Flash-w8a8/`，代码目录选 `code/glm53-a2-pd/`。在对应的「挂载路径」分别填 `/weight/`、`/code/`。
+控制台如果分开选择桶和目录，两处均选择本次部署使用的桶。权重目录选 `models/GLM-5.3-Flash-w8a8/`，代码目录选 `code/glm53-a2-pd/`。在对应的「挂载路径」分别填 `/weight/`、`/code/`。
 
 ## 2. 镜像和宿主机核对
 
