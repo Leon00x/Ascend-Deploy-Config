@@ -19,9 +19,13 @@ export DECODE_DP_SIZE="${DECODE_DP_SIZE:-8}" DECODE_TP_SIZE="${DECODE_TP_SIZE:-1
 DP_RPC_PORT="${DP_RPC_PORT:-29500}"
 HEALTH_CHECK_TIMEOUT_S="${HEALTH_CHECK_TIMEOUT_S:-3600}"
 HEALTH_CHECK_INTERVAL_S="${HEALTH_CHECK_INTERVAL_S:-5}"
+METRICS_PORT="${METRICS_PORT-9100}"
+ENABLE_MEMCACHE_POOL="${ENABLE_MEMCACHE_POOL:-0}"
 PROXY_SCRIPT="${PROXY_SCRIPT:-${SCRIPT_DIR}/load_balance_proxy_server_example.py}"
 LAUNCHER="${SCRIPT_DIR}/launch_online_dp.py"
 
+[[ "$ENABLE_MEMCACHE_POOL" == 0 || "$ENABLE_MEMCACHE_POOL" == 1 ]] ||
+    fail 'ENABLE_MEMCACHE_POOL must be 0 or 1'
 for name in PREFILL_PORT DECODE_PORT PROXY_PORT DP_RPC_PORT HEALTH_CHECK_TIMEOUT_S HEALTH_CHECK_INTERVAL_S; do
     [[ "${!name}" =~ ^[1-9][0-9]{0,8}$ ]] || fail "$name must be a positive decimal integer"
 done
@@ -78,7 +82,7 @@ echo "[INFO] role=$ROLE prefill=$PREFILL_IP:$PREFILL_PORT decode=$DECODE_IP:$DEC
 engine=(python3 -u "$LAUNCHER" --template "$TEMPLATE" --dp-size "$DP_SIZE"
     --tp-size "$TP_SIZE" --pcp-size "$PCP_SIZE" --dp-address "$POD_IP" --dp-rpc-port "$DP_RPC_PORT"
     --vllm-start-port "$START_PORT")
-LAUNCH_PID= PROXY_PID= METRICS_PID=
+LAUNCH_PID= PROXY_PID= METRICS_PID= META_PID= MEMCACHE_DIR=
 cleanup() {
     trap '' TERM INT
     local pid deadline=$((SECONDS + 15))
@@ -88,30 +92,183 @@ cleanup() {
     for pid in "$PROXY_PID" "$LAUNCH_PID"; do
         [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true
     done
-    for pid in "$PROXY_PID" "$LAUNCH_PID" "$METRICS_PID"; do
+    for pid in "$PROXY_PID" "$LAUNCH_PID" "$METRICS_PID" "$META_PID"; do
         [[ -n "$pid" ]] || continue
+        if [[ "$pid" == "$META_PID" ]]; then
+            kill -TERM "$pid" 2>/dev/null || true
+            deadline=$((SECONDS + 5))
+        fi
         while (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null; do
             sleep 1
         done
         kill -KILL "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     done
+    if [[ -n "$MEMCACHE_DIR" ]]; then
+        rm -f -- "$MEMCACHE_DIR/meta.conf" "$MEMCACHE_DIR/mmc-local.conf"
+        rmdir -- "$MEMCACHE_DIR"
+    fi
 }
 
 exit_with_child_status() {
-    local pid="$1" name="$2" status=0
+    local pid="$1" name="$2" event="${3:-exited}" status=0
     wait "$pid" || status=$?
-    echo "[ERROR] $name exited (status $status)" >&2
+    echo "[ERROR] $name $event (status $status)" >&2
     exit "$((status == 0 ? 1 : status))"
+}
+
+check_prefill_children() {
+    if [[ -n "$META_PID" ]]; then
+        kill -0 "$META_PID" 2>/dev/null || exit_with_child_status "$META_PID" 'Memcache MetaService'
+    fi
+    kill -0 "$LAUNCH_PID" 2>/dev/null || exit_with_child_status "$LAUNCH_PID" 'Prefill launcher'
+}
+
+http_status() {
+    local status
+    status="$(curl --noproxy '*' --max-time "$2" -s -o /dev/null -w '%{http_code}' "$1")" || status=000
+    printf '%s\n' "$status"
+}
+
+prepare_memcache() {
+    local dram_gb="${MEMCACHE_DRAM_GB_PER_WORKER:-25}" library_paths
+    local kv_role=kv_producer lookup_port=0 save_decode_cache=false
+    [[ "$dram_gb" =~ ^[1-9][0-9]{0,3}$ ]] && (( dram_gb <= 1024 )) ||
+        fail 'Memcache MEMCACHE_DRAM_GB_PER_WORKER must be an integer from 1 to 1024'
+    echo "[INFO] Preparing Memcache pool role=$ROLE protocol=device_rdma dram_gb_per_worker=$dram_gb"
+    library_paths="$(python3 - <<'PY'
+from importlib.metadata import distribution
+
+paths = [
+    distribution("memcache-hybrid").locate_file("memcache_hybrid/lib"),
+    distribution("memfabric-hybrid").locate_file("memfabric_hybrid/lib"),
+]
+print(":".join(map(str, paths)))
+PY
+    )" || fail 'Memcache initialization failed. Install memcache-hybrid and memfabric-hybrid in the image.'
+    export LD_LIBRARY_PATH="$library_paths${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:/usr/local/lib"
+    export PYTHONHASHSEED=0
+    MEMCACHE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sv034-memcache.XXXXXX")" ||
+        fail 'Memcache initialization failed to create the local configuration directory'
+    export MMC_LOCAL_CONFIG_PATH="$MEMCACHE_DIR/mmc-local.conf"
+    cat > "$MMC_LOCAL_CONFIG_PATH" <<EOF || fail 'Memcache initialization failed to write mmc-local.conf'
+ock.mmc.meta_service_url = tcp://$PREFILL_IP:5000
+ock.mmc.local_service.config_store_url = tcp://$PREFILL_IP:6000
+ock.mmc.log_level = info
+ock.mmc.local_service.world_size = 256
+ock.mmc.local_service.protocol = device_rdma
+ock.mmc.local_service.dram.size = ${dram_gb}GB
+ock.mmc.local_service.max.dram.size = 1024GB
+ock.mmc.local_service.storage.enabled = false
+EOF
+
+    if [[ "$ROLE" == decode ]]; then
+        kv_role=kv_consumer lookup_port=1 save_decode_cache=true
+    fi
+    MEMCACHE_KV_TRANSFER_CONFIG="$(cat <<EOF
+{
+    "kv_connector":"MultiConnector",
+    "kv_role":"$kv_role",
+    "kv_connector_extra_config":{"connectors":[
+        {"kv_connector":"MooncakeConnectorV2","kv_role":"$kv_role","kv_port":"$KV_BASE_PORT",
+         "kv_connector_extra_config":{"pull_transfer_mode":"batch"}},
+        {"kv_connector":"AscendStoreConnector","kv_role":"$kv_role",
+         "kv_connector_extra_config":{"backend":"memcache","lookup_rpc_port":"$lookup_port",
+                                      "use_layerwise":false,"save_decode_cache":$save_decode_cache}}
+    ]}
+}
+EOF
+    )"
+    export MEMCACHE_KV_TRANSFER_CONFIG
+}
+
+meta_ports_listening() {
+    python3 - "$PREFILL_IP" "$@" <<'PY'
+import socket
+import sys
+
+host, *ports = sys.argv[1:]
+try:
+    for port in ports:
+        with socket.create_connection((host, int(port)), timeout=1):
+            pass
+except OSError:
+    sys.exit(1)
+PY
+}
+
+wait_for_meta() {
+    local deadline=$((SECONDS + HEALTH_CHECK_TIMEOUT_S))
+    until meta_ports_listening "$@"; do
+        if [[ -n "$META_PID" ]]; then
+            kill -0 "$META_PID" 2>/dev/null || exit_with_child_status "$META_PID" 'Memcache MetaService' 'startup failed'
+        fi
+        (( SECONDS < deadline )) || fail "Memcache MetaService startup failed after timeout role=$ROLE host=$PREFILL_IP ports=$*"
+        sleep 1
+    done
+}
+
+start_meta() {
+    local port
+    for port in 5000 6000 18000; do
+        if (( (port >= PREFILL_PORT && port <= PREFILL_LAST_PORT) ||
+              port == PROXY_PORT || port == DP_RPC_PORT )) || [[ "$port" == "$METRICS_PORT" ]]; then
+            fail "Memcache MetaService startup failed. Port $port overlaps a Prefill service port."
+        fi
+        if meta_ports_listening "$port"; then
+            fail "Memcache MetaService startup failed. $PREFILL_IP:$port is already listening."
+        fi
+    done
+    cat > "$MEMCACHE_DIR/meta.conf" <<EOF || fail 'Memcache MetaService startup failed to write meta.conf'
+ock.mmc.meta_service_url = tcp://$PREFILL_IP:5000
+ock.mmc.meta_service.config_store_url = tcp://$PREFILL_IP:6000
+ock.mmc.meta_service.metrics_url = http://$PREFILL_IP:18000
+ock.mmc.log_level = info
+EOF
+    echo "[INFO] Starting Memcache MetaService host=$PREFILL_IP meta_port=5000 config_port=6000 metrics_port=18000"
+    MMC_META_CONFIG_PATH="$MEMCACHE_DIR/meta.conf" python3 -u -c 'from memcache_hybrid import MetaService; MetaService.main()' &
+    META_PID=$!
+    wait_for_meta 5000 6000 18000
+    kill -0 "$META_PID" 2>/dev/null || exit_with_child_status "$META_PID" 'Memcache MetaService' 'startup failed'
+    echo "[INFO] Memcache MetaService ready pid=$META_PID host=$PREFILL_IP"
+}
+
+wait_for_pooled_prefill() {
+    local deadline port url status
+    echo "[INFO] Waiting for Memcache MetaService host=$PREFILL_IP meta_port=5000 config_port=6000"
+    wait_for_meta 5000 6000
+    echo "[INFO] Memcache MetaService reachable from Decode host=$PREFILL_IP"
+    echo "[INFO] Waiting for pooled Prefill engines host=$PREFILL_IP ports=$PREFILL_PORT-$PREFILL_LAST_PORT"
+    deadline=$((SECONDS + HEALTH_CHECK_TIMEOUT_S))
+    for ((port=PREFILL_PORT; port<=PREFILL_LAST_PORT; port++)); do
+        url="http://$PREFILL_IP:$port/health"
+        while :; do
+            (( SECONDS < deadline )) || fail "Memcache Decode startup timed out waiting for Prefill $url"
+            status="$(http_status "$url" 1)"
+            [[ "$status" == 200 ]] && break
+            sleep 1
+        done
+    done
+    meta_ports_listening 5000 6000 || fail "Memcache MetaService became unreachable before Decode startup host=$PREFILL_IP"
 }
 
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
+unset MEMCACHE_KV_TRANSFER_CONFIG
+if [[ "$ENABLE_MEMCACHE_POOL" == 1 ]]; then
+    command -v curl >/dev/null || fail 'curl is required for Memcache startup health checks'
+    prepare_memcache
+    if [[ "$ROLE" == prefill ]]; then
+        start_meta
+    else
+        wait_for_pooled_prefill
+    fi
+    echo "[INFO] Starting pooled $ROLE engines dp=$DP_SIZE"
+fi
 "${engine[@]}" &
 LAUNCH_PID=$!
 
-METRICS_PORT="${METRICS_PORT-9100}"
 if [[ "$METRICS_PORT" != 0 ]]; then
     if [[ ! "$METRICS_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( METRICS_PORT > 65535 )); then
         echo '[WARN] Invalid METRICS_PORT. Metrics exporter skipped.' >&2
@@ -148,24 +305,23 @@ pending=("${endpoints[@]}")
 while ((${#pending[@]})); do
     pending=()
     for endpoint in "${endpoints[@]}"; do
-        kill -0 "$LAUNCH_PID" 2>/dev/null || exit_with_child_status "$LAUNCH_PID" 'Prefill launcher'
+        check_prefill_children
         remaining=$((deadline - SECONDS))
         (( remaining > 0 )) || fail "Backend health check timed out at ${endpoint}/health"
-        status="$(curl --noproxy '*' --max-time "$((remaining < 3 ? remaining : 3))" \
-            -s -o /dev/null -w '%{http_code}' "http://${endpoint}/health")" || status=000
+        status="$(http_status "http://${endpoint}/health" "$((remaining < 3 ? remaining : 3))")"
         [[ "$status" == 200 ]] || pending+=("$endpoint")
     done
     if ((${#pending[@]})); then
         echo "[INFO] Waiting for backend health: ${pending[*]}"
         for ((retry=0; retry<HEALTH_CHECK_INTERVAL_S && SECONDS<deadline; retry++)); do
-            kill -0 "$LAUNCH_PID" 2>/dev/null || exit_with_child_status "$LAUNCH_PID" 'Prefill launcher'
+            check_prefill_children
             sleep 1
         done
         (( SECONDS < deadline )) || fail "Backend health check timed out: ${pending[*]}"
     fi
 done
 
-kill -0 "$LAUNCH_PID" 2>/dev/null || exit_with_child_status "$LAUNCH_PID" 'Prefill launcher'
+check_prefill_children
 echo "[INFO] All backends are healthy. Starting proxy on port $PROXY_PORT with prefill affinity"
 python3 -u "$PROXY_SCRIPT" --host 0.0.0.0 --port "$PROXY_PORT" \
     --prefiller-hosts "${prefill_hosts[@]}" --decoder-hosts "${decode_hosts[@]}" \
@@ -173,8 +329,8 @@ python3 -u "$PROXY_SCRIPT" --host 0.0.0.0 --port "$PROXY_PORT" \
     --enable-prefill-affinity &
 PROXY_PID=$!
 
-while kill -0 "$LAUNCH_PID" 2>/dev/null && kill -0 "$PROXY_PID" 2>/dev/null; do
+while :; do
+    check_prefill_children
+    kill -0 "$PROXY_PID" 2>/dev/null || exit_with_child_status "$PROXY_PID" 'Proxy'
     sleep 1
 done
-kill -0 "$LAUNCH_PID" 2>/dev/null || exit_with_child_status "$LAUNCH_PID" 'Prefill launcher'
-exit_with_child_status "$PROXY_PID" 'Proxy'

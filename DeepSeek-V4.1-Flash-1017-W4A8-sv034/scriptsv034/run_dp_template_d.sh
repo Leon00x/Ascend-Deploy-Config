@@ -17,6 +17,15 @@ if (( $3 > 1 )); then
         --data-parallel-address "$5" --data-parallel-rpc-port "$6")
 fi
 
+# The A2 Memcache MultiConnector can stall Decode with async scheduling.
+scheduling_arg=--no-async-scheduling
+kv_transfer_config="${MEMCACHE_KV_TRANSFER_CONFIG:-}"
+if [[ -z "$kv_transfer_config" ]]; then
+    scheduling_arg=--async-scheduling
+    kv_transfer_config='{"kv_connector":"MooncakeConnectorV2","kv_role":"kv_consumer","kv_port":"30100",
+        "kv_connector_extra_config":{"pull_transfer_mode":"batch"}}'
+fi
+
 exec vllm serve /sfs/model/weight \
     --host 0.0.0.0 \
     --port "$2" \
@@ -29,7 +38,7 @@ exec vllm serve /sfs/model/weight \
     --max-model-len 1048576 \
     --max-num-batched-tokens 512 \
     --max-num-seqs 72 \
-    --async-scheduling \
+    "$scheduling_arg" \
     --block-size 128 \
     --no-enable-prefix-caching \
     --no-swa-bounded-replay \
@@ -44,14 +53,7 @@ exec vllm serve /sfs/model/weight \
     --quantization ascend \
     --speculative-config '{"num_speculative_tokens":5,"method":"dspark","enforce_eager":true}' \
     --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}' \
-    --kv-transfer-config '{
-        "kv_connector":"MooncakeConnectorV2",
-        "kv_role":"kv_consumer",
-        "kv_port":"30100",
-        "kv_connector_extra_config":{
-            "pull_transfer_mode":"batch"
-        }
-    }' \
+    --kv-transfer-config "$kv_transfer_config" \
     --engram-config '{"cpu_offload":true,"dp_shared_memory":true}' \
     --additional-config '{
         "ascend_compilation_config":{

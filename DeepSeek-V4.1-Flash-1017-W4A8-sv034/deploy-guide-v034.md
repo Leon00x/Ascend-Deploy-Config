@@ -13,7 +13,7 @@
 | 推理入口与响应返回 | `load_balance_proxy_server_example.py` | P | 在 `8000` 接收请求，先调用 P 引擎，再携带 KV 传输参数调用一个 D rank，最后将生成结果返回给客户端。 |
 | 预填充 | `run_dp_template_p.sh` | P | 启动监听 `8001–8002` 的 2 个预填充引擎。被选中的 P rank 处理请求，并向 D rank 直传 KV Cache。 |
 | 解码 | `run_dp_template_d.sh` | D | 启动监听 `8002–8009` 的 8 个解码引擎。被选中的 D rank 生成结果并返回给 P 代理。 |
-| 容器启动 | `entrypoint.sh` | P、D | 读取节点角色，后台启动本机 DP 启动器和指标进程。P 在全部后端就绪后启动代理，D 等待本机启动器退出。 |
+| 容器启动 | `entrypoint.sh` | P、D | 读取节点角色，启动本机 DP 启动器和指标进程。启用池化时由 P 启动并监控 MetaService，D 等 MetaService 和 P 引擎就绪。P 在全部后端就绪后启动代理。 |
 | 节点地址解析 | `get_ip.py` | P、D | 从 ModelArts 注入的 Rank Table 解析 P、D 节点 IP，供入口脚本配置引擎和代理。 |
 | 引擎进程管理 | `launch_online_dp.py` | P、D | 每个 DP rank 分配 `TP × PCP` 张 NPU 和一个 HTTP 端口，执行对应的模板，监控并回收引擎进程。 |
 | 平台探针 | `check.sh` | P、D | 并行检查本容器各引擎的 `/health`。P 端就绪探针还检查代理的 `/healthcheck`。 |
@@ -38,7 +38,7 @@
 [4] D 引擎 -- 生成结果 --> P 代理 :8000 --> ModelArts --> 客户端
 ```
 
-推理代理只在 P 容器运行，负责转发 HTTP 请求、KV 传输参数和生成结果。P、D 引擎通过 `MooncakeConnectorV2` 以批量 pull 模式直接传输 KV Cache。P 使用本地前缀缓存，D 消费 P 传来的 KV Cache。此部署为无池化 1P1D。
+推理代理只在 P 容器运行，负责转发 HTTP 请求、KV 传输参数和生成结果。P、D 引擎通过 `MooncakeConnectorV2` 以批量 pull 模式直接传输 KV Cache。P 使用本地前缀缓存。默认采用无池化 1P1D，也可按第 1 节启用 Memcache 池化，让 P、D 引擎通过 `AscendStoreConnector` 访问共享 KV Cache。
 
 每个引擎的 HTTP 端口等于本角色的起始端口加本机 rank 编号。P、D 使用各自的容器 IP，因此都可以监听 `8002`。两端各自使用 `29500` 作为默认 DP RPC 端口。
 
@@ -48,6 +48,7 @@
 P 容器（NODE_ROLE=prefill）
 /sfs/scriptsv034/entrypoint.sh
   +-- get_ip.py：解析 P、D IP
+  +-- [启用池化时] 启动 MetaService，等 5000、6000、18000 就绪
   +-- launch_online_dp.py
   |   +-- run_dp_template_p.sh（执行 2 次）--> vllm serve :8001–8002
   +-- 等 P :8001–8002 和 D :8002–8009 的 /health 全部返回 200
@@ -56,6 +57,7 @@ P 容器（NODE_ROLE=prefill）
 D 容器（NODE_ROLE=decode）
 /sfs/scriptsv034/entrypoint.sh
   +-- get_ip.py：解析 P、D IP
+  +-- [启用池化时] 等 P 的 MetaService 和 P 引擎就绪
   +-- launch_online_dp.py
       +-- run_dp_template_d.sh（执行 8 次）--> vllm serve :8002–8009
 ```
@@ -87,6 +89,16 @@ docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 P、D 都使用主机内存保存 Engram 表，并供本机 DP rank 共享。社区 A2 示例要求宿主机 IPC（Docker 的 `--ipc=host`）或容器内至少 **320 GiB 的 `/dev/shm`**。在 ModelArts 中向资源池管理员确认两端实例的 IPC、共享内存和主机内存预算，可在容器内用 `df -h /dev/shm` 查看挂载容量。这个条件用于 Engram，同无池化 1P1D 一起验收。 [社区 A2 1P1D 说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment)
 
 确认 Rank Table 中的 P、D IP 走同一服务网络。脚本根据到对端的路由选择网卡，平台有多个可用网卡时可用 `NET_INTERFACE` 指定。确保引擎端口、DP RPC 和 Mooncake 基础端口及其派生端口可达。 [0.34 Mooncake 多机传输说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/features/pd_disaggregation_mooncake_multi_node.html)
+
+### 启用 Memcache KV Cache 池化
+
+在 P、D 两个单元的镜像中预装与运行时兼容的 `memfabric-hybrid` 和 `memcache-hybrid`。0.34 的 Memcache 后端指南要求两者均至少为 `1.3.0`。在两个单元同时设置 `ENABLE_MEMCACHE_POOL=1`，使用原启动命令。默认值 `0` 运行无池化部署。 [Memcache 后端依赖](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/user_guide/feature_guide/kv_cache_pool_ascend_store.html#scenario-2-memcache-backend)
+
+池化使用 A2 的 `device_rdma` 和 DRAM。按官方示例，`MEMCACHE_DRAM_GB_PER_WORKER` 默认 `25`，每台机器 8 个 worker，需为池单独预算约 200 GiB 主机内存。启用前确认两台机器有足够的 DRAM 同时容纳 Memcache、Engram、模型加载和系统开销，并确认容器能使用 RDMA。可以按两个实例的实际内存预算调整该变量。 [A2 池化内存配置](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5331-prepare-memcache)
+
+P 容器从 Rank Table 取得的 `PREFILL_IP` 上运行一个 MetaService。D 容器须能访问 `PREFILL_IP:5000` 和 `PREFILL_IP:6000`。MetaService 指标位于 `http://<PREFILL_IP>:18000/metrics`。两端会在容器临时目录生成 `mmc-local.conf`，各 worker 通过继承的 `MMC_LOCAL_CONFIG_PATH` 读取。入口脚本会记录 `Starting Memcache MetaService`、`Memcache MetaService ready`，以及端口冲突、进程退出或就绪超时的错误信息。
+
+验证池化时，用长 prompt 填充缓存，然后重复同一前缀并更换后缀，从 P 引擎的 `/metrics` 查看 `vllm:external_prefix_cache_hits_total`，同时从 MetaService 查看 `memcache_get_hits_dram_total`。P 本地缓存也可能满足该请求。若要单独验证外部池，在专门的验证部署里暂时关闭 P 的本地前缀缓存，测试完成后恢复。 [A2 池化启动与验收](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5334-startup-and-verification)
 
 ### 权重下载
 
@@ -154,7 +166,7 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8 \
 | `--speculative-config` | `dspark`，`num_speculative_tokens=5` | 启用 DSpark。 |
 | Engram CPU 卸载 | `cpu_offload=true`、`dp_shared_memory=true` | 将 Engram 表卸载到主机内存，供同机 DP rank 共享。 |
 | `--additional-config` | `enable_fused_mc2=2`、`enable_flashcomm1=false`、`enable_shared_expert_dp=true` | 使用 A2 的 CANN MegaMoE。SWA bounded replay 要求关闭 FlashComm1。 |
-| `--kv-transfer-config` | `MooncakeConnectorV2`、`kv_producer`、基础端口 `30000`、`pull_transfer_mode=batch` | 生成 KV Cache 并供 D 端获取。 |
+| `--kv-transfer-config` | `MooncakeConnectorV2`、`kv_producer`、基础端口 `30000`、`pull_transfer_mode=batch` | 生成 KV Cache 并供 D 端获取。启用池化时由 `MultiConnector` 组合 `MooncakeConnectorV2` 和 `AscendStoreConnector`。 |
 
 KV Cache 预算以每张卡的字节数计。固定预算后，`--gpu-memory-utilization` 仍参与其他显存预算。用 A2 的 P 端 `enable_fused_mc2=2` 和每 rank 4096 token 的批处理预算验收 1M 上下文。
 
@@ -226,12 +238,12 @@ P、D 节点的五项并行度取值保持一致。D 引擎的 PCP 由入口脚�
 | `--gpu-memory-utilization` / `--kv-cache-memory-bytes` | `0.97` / `4600000000` | 显式固定每设备的 KV Cache 预算为约 `4.28 GiB`。 |
 | `HCCL_OP_EXPANSION_MODE` | `AIV` | P、D 使用相同的 HCCL 展开模式。 |
 | `HCCL_BUFFSIZE` / `HCCL_CONNECT_TIMEOUT` | `1800` / `1200` 秒 | 设置通信缓冲区和建链超时。 |
-| `--async-scheduling` / `--compilation-config` | 异步调度，`cudagraph_mode=FULL_DECODE_ONLY` | 对解码路径启用图执行。 |
+| `--async-scheduling` / `--compilation-config` | 无池化时启用异步调度，`cudagraph_mode=FULL_DECODE_ONLY` | 对解码路径启用图执行。池化时使用 `--no-async-scheduling`，避免 A2 的 Memcache `MultiConnector` 在解码时卡住。 |
 | `--speculative-config` | `dspark`，`num_speculative_tokens=5`、`enforce_eager=true` | DSpark 草稿模型使用 eager 模式。 |
 | `--no-enable-prefix-caching` / `--no-swa-bounded-replay` | 均开启 | D 端关闭本地前缀缓存和 SWA bounded replay。 |
 | Engram CPU 卸载 | `cpu_offload=true`、`dp_shared_memory=true` | 将 Engram 表卸载到主机内存，供同机 DP rank 共享。 |
 | `--additional-config` | `enable_flashcomm1=false`、`multistream_overlap_shared_expert=true`、`recompute_scheduler_enable=true` | 设置专家通信和解码重计算调度。 |
-| `--kv-transfer-config` | `MooncakeConnectorV2`、`kv_consumer`、基础端口 `30100`、`pull_transfer_mode=batch` | 接收本次请求的预填充 KV Cache。 |
+| `--kv-transfer-config` | `MooncakeConnectorV2`、`kv_consumer`、基础端口 `30100`、`pull_transfer_mode=batch` | 接收本次请求的预填充 KV Cache。启用池化时由 `MultiConnector` 加入 `AscendStoreConnector`，配置 `save_decode_cache=true`。 |
 
 P、D 的 DP、TP、PCP 由各自引擎启动参数传入。按 0.34 A2 示例，连接器配置使用角色、基础端口和批量 pull 模式。两端一起切换镜像和脚本，使用同一版本的连接器。
 

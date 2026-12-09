@@ -17,6 +17,12 @@ if (( $3 > 1 )); then
         --data-parallel-address "$5" --data-parallel-rpc-port "$6")
 fi
 
+kv_transfer_config="${MEMCACHE_KV_TRANSFER_CONFIG:-}"
+if [[ -z "$kv_transfer_config" ]]; then
+    kv_transfer_config='{"kv_connector":"MooncakeConnectorV2","kv_role":"kv_producer","kv_port":"30000",
+        "kv_connector_extra_config":{"pull_transfer_mode":"batch"}}'
+fi
+
 exec vllm serve /sfs/model/weight \
     --host 0.0.0.0 \
     --port "$2" \
@@ -52,11 +58,4 @@ exec vllm serve /sfs/model/weight \
         "enable_flashcomm1":false,
         "enable_shared_expert_dp":true
     }' \
-    --kv-transfer-config '{
-        "kv_connector":"MooncakeConnectorV2",
-        "kv_role":"kv_producer",
-        "kv_port":"30000",
-        "kv_connector_extra_config":{
-            "pull_transfer_mode":"batch"
-        }
-    }'
+    --kv-transfer-config "$kv_transfer_config"
