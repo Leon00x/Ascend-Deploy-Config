@@ -74,7 +74,7 @@ D 容器（NODE_ROLE=decode）
 docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 ```
 
-将镜像推送到 ModelArts 可访问的 SWR 仓库，在 P、D 单元选择同一镜像。使用自定义镜像时，确认镜像支持 A2 的 CANN MegaMoE、MooncakeConnectorV2、Model Runner V2、PCP 和 SWA 参数，并包含 `bash`、`curl`、`vllm`。P 端代理依赖 `fastapi`、`httpx`、`regex` 和 `uvicorn`。启用指标采集时，确认 Python 能导入 `prometheus_client`。
+将镜像推送到 ModelArts 可访问的 SWR 仓库，在 P、D 单元选择同一镜像。
 
 | 组件 | 0.34 A2 验证版本 |
 | --- | --- |
