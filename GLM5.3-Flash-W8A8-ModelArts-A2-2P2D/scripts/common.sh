@@ -1,0 +1,11 @@
+PREFILL_PORT=9081
+DECODE_PORT=9900
+DECODE_LOCAL_SIZE=4
+PROXY_PORT=8081
+METRICS_PORT=9100
+STATE_DIR="${STATE_DIR:-/tmp/glm53-a2-pd}"
+
+fail() {
+    echo "[ERROR] $*" >&2
+    exit 1
+}

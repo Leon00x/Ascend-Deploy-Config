@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset https_proxy http_proxy
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/usr/local/lib/"
+export VLLM_USE_V2_MODEL_RUNNER=1
+export VLLM_ENGINE_READY_TIMEOUT_S=36000
+export HCCL_BUFFSIZE=1024
+export HCCL_CONNECT_TIMEOUT=1200
+export HCCL_OP_EXPANSION_MODE=AIV
+export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+export ASCEND_RT_VISIBLE_DEVICES="$1"
+export HCCL_INTRA_ROCE_ENABLE=1
+
+dp_args=()
+if (( $3 > 1 )); then
+    dp_args=(--data-parallel-size "$3" --data-parallel-rank "$4"
+        --data-parallel-address "$5" --data-parallel-rpc-port "$6")
+fi
+
+exec vllm serve /sfs/model/weight \
+    --host 0.0.0.0 \
+    --port "$2" \
+    "${dp_args[@]}" \
+    --tensor-parallel-size "$7" \
+    --prefill-context-parallel-size "$8" \
+    --enable-expert-parallel \
+    --seed 1024 \
+    --served-model-name dsv41 \
+    --max-model-len 1048576 \
+    --max-num-batched-tokens 4096 \
+    --max-num-seqs 16 \
+    --speculative-config '{"num_speculative_tokens":5,"method":"dspark"}' \
+    --trust-remote-code \
+    --block-size 128 \
+    --tokenizer-mode deepseek_v41 \
+    --reasoning-parser deepseek_v41 \
+    --tool-call-parser deepseek_v41 \
+    --enable-auto-tool-choice \
+    --safetensors-load-strategy lazy \
+    --gpu-memory-utilization 0.97 \
+    --kv-cache-memory-bytes 4900000000 \
+    --quantization ascend \
+    --enforce-eager \
+    --swa-bounded-replay \
+    --enable-prefix-caching \
+    --enable-log-requests \
+    --enable-prompt-tokens-details \
+    --engram-config '{"cpu_offload":true,"dp_shared_memory":true}' \
+    --additional-config '{
+        "enable_cpu_binding":true,
+        "enable_fused_mc2":2,
+        "enable_flashcomm1":false,
+        "enable_shared_expert_dp":true
+    }' \
+    --kv-transfer-config '{
+        "kv_connector":"MooncakeConnectorV2",
+        "kv_role":"kv_producer",
+        "kv_port":"30000",
+        "kv_connector_extra_config":{
+            "pull_transfer_mode":"batch"
+        }
+    }'

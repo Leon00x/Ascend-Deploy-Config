@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset https_proxy http_proxy
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/usr/local/lib/"
+export VLLM_USE_V2_MODEL_RUNNER=0
+export VLLM_ENGINE_READY_TIMEOUT_S=360000
+export HCCL_BUFFSIZE=1024
+export HCCL_CONNECT_TIMEOUT=1200
+export HCCL_OP_EXPANSION_MODE=AIV
+export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+export ASCEND_RT_VISIBLE_DEVICES="$1"
+export HCCL_INTRA_ROCE_ENABLE=1
+
+dp_args=()
+if (( $3 > 1 )); then
+    dp_args=(--data-parallel-size "$3" --data-parallel-rank "$4"
+        --data-parallel-address "$5" --data-parallel-rpc-port "$6")
+fi
+
+exec vllm serve /sfs/model/weight \
+    --host 0.0.0.0 \
+    --port "$2" \
+    "${dp_args[@]}" \
+    --tensor-parallel-size "$7" \
+    --enable-expert-parallel \
+    --seed 1024 \
+    --served-model-name dsv41 \
+    --max-model-len 1048576 \
+    --max-num-batched-tokens 8192 \
+    --max-num-seqs 16 \
+    --speculative-config '{"num_speculative_tokens":5,"method":"dspark"}' \
+    --trust-remote-code \
+    --block-size 128 \
+    --tokenizer-mode deepseek_v41 \
+    --reasoning-parser deepseek_v41 \
+    --tool-call-parser deepseek_v41 \
+    --enable-auto-tool-choice \
+    --safetensors-load-strategy lazy \
+    --gpu-memory-utilization 0.9 \
+    --quantization ascend \
+    --enforce-eager \
+    --enable-prefix-caching \
+    --enable-log-requests \
+    --enable-prompt-tokens-details \
+    --engram-config '{"cpu_offload":true,"dp_shared_memory":false}' \
+    --additional-config '{
+        "enable_cpu_binding":true,
+        "enable_dsa_cp":true,
+        "enable_flashcomm1":true,
+        "enable_shared_expert_dp":true
+    }' \
+    --kv-transfer-config "{
+        \"kv_connector\": \"MooncakeHybridConnector\",
+        \"kv_role\": \"kv_producer\",
+        \"kv_port\": \"30000\",
+        \"engine_id\": \"0\",
+        \"kv_connector_extra_config\": {
+            \"prefill\": { \"dp_size\": ${PREFILL_DP_SIZE}, \"tp_size\": ${PREFILL_TP_SIZE} },
+            \"decode\": { \"dp_size\": ${DECODE_DP_SIZE}, \"tp_size\": ${DECODE_TP_SIZE} }
+        }
+    }"

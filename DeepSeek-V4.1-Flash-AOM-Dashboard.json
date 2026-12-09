@@ -1,0 +1,271 @@
+﻿{
+  "charts": [
+    {
+      "isSystemChart": false,
+      "chart_id": "km751hdudey2bbmkya5myuig",
+      "chart_layout": {
+        "width": 6,
+        "x": 0,
+        "y": 0,
+        "height": 4
+      },
+      "chart_title": "P 端前缀缓存命中率 (%)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "P 端前缀缓存命中率 (%)",
+        "requests": {
+          "promql": [
+            "100 * sum (increase(vllm:prefix_cache_hits_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) / (sum (increase(vllm:prefix_cache_queries_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) > 0)"
+          ],
+          "copyPromql": [
+            "100 * sum (increase(vllm:prefix_cache_hits_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) / (sum (increase(vllm:prefix_cache_queries_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) > 0)"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"100 * sum (increase(vllm:prefix_cache_hits_total{node_role=\\\"prefill\\\",model_name=\\\"dsv41\\\"}[30m])) / (sum (increase(vllm:prefix_cache_queries_total{node_role=\\\"prefill\\\",model_name=\\\"dsv41\\\"}[30m])) > 0)\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "P 端前缀缓存命中率 (%)",
+      "chart_key": "061c0895e8dc49f7ac43fdfd1a1de118"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "nud0bnqy3esajx887kuxilj7",
+      "chart_layout": {
+        "width": 6,
+        "x": 6,
+        "y": 0,
+        "height": 4
+      },
+      "chart_title": "P 端各 DP Rank 前缀缓存命中率 (%)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "P 端各 DP Rank 前缀缓存命中率 (%)",
+        "requests": {
+          "promql": [
+            "100 * sum by (dp_rank) (increase(vllm:prefix_cache_hits_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) / (sum by (dp_rank) (increase(vllm:prefix_cache_queries_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) > 0)"
+          ],
+          "copyPromql": [
+            "100 * sum by (dp_rank) (increase(vllm:prefix_cache_hits_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) / (sum by (dp_rank) (increase(vllm:prefix_cache_queries_total{node_role=\"prefill\",model_name=\"dsv41\"}[30m])) > 0)"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"100 * sum by (dp_rank) (increase(vllm:prefix_cache_hits_total{node_role=\\\"prefill\\\",model_name=\\\"dsv41\\\"}[30m])) / (sum by (dp_rank) (increase(vllm:prefix_cache_queries_total{node_role=\\\"prefill\\\",model_name=\\\"dsv41\\\"}[30m])) > 0)\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "P 端各 DP Rank 前缀缓存命中率 (%)",
+      "chart_key": "48da766fe9744b3dafa81199e2dddd1b"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "lwjbl2cpbu2plz80c7z2yiwm",
+      "chart_layout": {
+        "width": 6,
+        "x": 0,
+        "y": 4,
+        "height": 4
+      },
+      "chart_title": "P、D 引擎指标采集状态 (1/0)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "P、D 引擎指标采集状态 (1/0)",
+        "requests": {
+          "promql": [
+            "vllm_engine_scrape_up"
+          ],
+          "copyPromql": [
+            "vllm_engine_scrape_up"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"vllm_engine_scrape_up\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "P、D 引擎指标采集状态 (1/0)",
+      "chart_key": "3e609c23d4884cb097c0a3b1fc7bfac0"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "tq2mu9t7ylgw6wm7ipqagx1v",
+      "chart_layout": {
+        "width": 6,
+        "x": 6,
+        "y": 4,
+        "height": 4
+      },
+      "chart_title": "D 端请求完成速率 (请求/秒)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "D 端请求完成速率 (请求/秒)",
+        "requests": {
+          "promql": [
+            "sum(rate(vllm:request_success_total{node_role=\"decode\",model_name=\"dsv41\"}[30m]))"
+          ],
+          "copyPromql": [
+            "sum(rate(vllm:request_success_total{node_role=\"decode\",model_name=\"dsv41\"}[30m]))"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"sum(rate(vllm:request_success_total{node_role=\\\"decode\\\",model_name=\\\"dsv41\\\"}[30m]))\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "D 端请求完成速率 (请求/秒)",
+      "chart_key": "639dd52dd41240929b3f32efb029fd5b"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "9ebs6ytjnyk7jc0994rw6k7s",
+      "chart_layout": {
+        "width": 6,
+        "x": 0,
+        "y": 8,
+        "height": 4
+      },
+      "chart_title": "D 端生成吞吐 (token/秒)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "D 端生成吞吐 (token/秒)",
+        "requests": {
+          "promql": [
+            "sum(rate(vllm:generation_tokens_total{node_role=\"decode\",model_name=\"dsv41\"}[30m]))"
+          ],
+          "copyPromql": [
+            "sum(rate(vllm:generation_tokens_total{node_role=\"decode\",model_name=\"dsv41\"}[30m]))"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"sum(rate(vllm:generation_tokens_total{node_role=\\\"decode\\\",model_name=\\\"dsv41\\\"}[30m]))\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "D 端生成吞吐 (token/秒)",
+      "chart_key": "e96c9bc34ce94b1eb4f3f24093f634c1"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "yybgdes25i3kzkvjcjcdnmvg",
+      "chart_layout": {
+        "width": 6,
+        "x": 6,
+        "y": 8,
+        "height": 4
+      },
+      "chart_title": "P 端 P95 预填充耗时 (秒)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "P 端 P95 预填充耗时 (秒)",
+        "requests": {
+          "promql": [
+            "histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket{node_role=\"prefill\",model_name=\"dsv41\"}[30m])))"
+          ],
+          "copyPromql": [
+            "histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket{node_role=\"prefill\",model_name=\"dsv41\"}[30m])))"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket{node_role=\\\"prefill\\\",model_name=\\\"dsv41\\\"}[30m])))\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "P 端 P95 预填充耗时 (秒)",
+      "chart_key": "7432bf15ce344295983b5465577bdbfc"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "bgmpv39uig37qd3xphmdoabf",
+      "chart_layout": {
+        "width": 6,
+        "x": 0,
+        "y": 12,
+        "height": 4
+      },
+      "chart_title": "D 引擎 P95 首 Token 延迟 (秒)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "D 引擎 P95 首 Token 延迟 (秒)",
+        "requests": {
+          "promql": [
+            "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{node_role=\"decode\",model_name=\"dsv41\"}[30m])))"
+          ],
+          "copyPromql": [
+            "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{node_role=\"decode\",model_name=\"dsv41\"}[30m])))"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{node_role=\\\"decode\\\",model_name=\\\"dsv41\\\"}[30m])))\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "D 引擎 P95 首 Token 延迟 (秒)",
+      "chart_key": "795d03766588462a9ef01be15483703a"
+    },
+    {
+      "isSystemChart": false,
+      "chart_id": "s9tmgpe11deufgwivby1gsnq",
+      "chart_layout": {
+        "width": 6,
+        "x": 6,
+        "y": 12,
+        "height": 4
+      },
+      "chart_title": "D 引擎 P95 请求延迟 (秒)",
+      "isSystemChartTip": "",
+      "definition": {
+        "currentTime": "-1.-1.30",
+        "statsMethod": "average",
+        "requests_datasource": "prometheus",
+        "chart_title": "D 引擎 P95 请求延迟 (秒)",
+        "requests": {
+          "promql": [
+            "histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{node_role=\"decode\",model_name=\"dsv41\"}[30m])))"
+          ],
+          "copyPromql": [
+            "histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{node_role=\"decode\",model_name=\"dsv41\"}[30m])))"
+          ],
+          "sql": "vllm_engine_scrape_up"
+        },
+        "type": "line",
+        "config": "{\"chartConfig\":{\"paramData\":{\"xData\":\"\",\"yData\":[],\"rightYData\":[],\"isCurve\":false,\"legendPosition\":\"top\",\"gridTopPadding\":36,\"gridRightPadding\":8,\"gridBottomPadding\":8,\"gridLeftPadding\":5,\"dataFormat\":\"number\",\"showSymbol\":true,\"tooltipOrder\":\"noSort\",\"canHoverTooltip\":true,\"showXAxis\":true,\"showYAxis\":true,\"format\":\"milli\",\"formatUnit\":\"none\",\"formatUnitVal\":\"\",\"unit\":\"\",\"customLegendData\":[],\"compareDataFormat\":\"number\",\"customOption\":{\"tooltip\":{\"appendToBody\":true,\"enterable\":true,\"confine\":true,\"extraCssText\":\"max-height:400px;overflow: auto;\"},\"nameTextStyle\":{\"align\":\"left\",\"overflow\":\"truncate\"},\"xAxis\":{\"nameTextStyle\":{\"width\":120,\"overflow\":\"truncate\"},\"axisLabel\":{\"width\":90,\"overflow\":\"truncate\"}},\"yAxis\":{\"axisLabel\":{},\"position\":\"left\",\"inverse\":false},\"legend\":{\"tooltip\":{\"show\":true},\"textStyle\":{\"width\":120,\"overflow\":\"truncate\"}},\"toolbox\":{\"show\":false},\"brush\":{\"toolbox\":[\"lineX\"],\"xAxisIndex\":\"all\"}},\"chartFontSize\":14,\"trendTimeInfo\":\"\",\"lineWidth\":2,\"decimalPlacesEnable\":true,\"hideLegend\":false},\"grid\":{\"top\":36,\"left\":5,\"right\":8,\"bottom\":8},\"tooltip\":{\"confine\":true,\"show\":false},\"xAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"yAxis\":{\"name\":\"\",\"axisLabel\":{\"show\":true}},\"series\":[],\"legend\":{\"orient\":\"horizontal\",\"top\":\"top\"}},\"data\":[{\"code\":\"a\",\"kind\":\"prometheus_sql\",\"prometheusSQL\":\"histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{node_role=\\\"decode\\\",model_name=\\\"dsv41\\\"}[30m])))\",\"isShowCharts\":true,\"alias\":\"\",\"namespace\":\"\"}],\"metricSelectConfig\":{\"metricData\":[{\"code\":\"a\",\"metricName\":\"\",\"period\":60000,\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"aggregate_type\":{\"aggregate_type\":\"by\",\"groupByDimension\":[]},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"conditionOption\":[{\"id\":\"first\",\"dimension\":\"\",\"dimensionSelected\":[],\"conditionValue\":[],\"conditionList\":[],\"addMode\":\"first\",\"conditionCompare\":\"=\",\"regExpress\":null}],\"isShowCharts\":true,\"alias\":\"\",\"query\":\"label_replace({statisticMethod}_over_time({}[59999ms]),\\\"__name__\\\",\\\"\\\",\\\"\\\",\\\"\\\")\"}],\"mixValue\":{\"mixValue\":\"\",\"statisticRule\":{\"aggregation_type\":\"average\",\"operator\":\">\",\"thresholdNum\":1},\"triggerRule\":3,\"alarmLevel\":\"Critical\",\"isShowCharts\":true,\"alias\":\"\"},\"type\":\"prometheusSql\"}}",
+        "requests_type": "metric",
+        "promMethod": "avg"
+      },
+      "display_chart_title": "D 引擎 P95 请求延迟 (秒)",
+      "chart_key": "30100dad182945e6a7385abb26bb0c66"
+    }
+  ],
+  "templating": {
+    "list": []
+  }
+}
