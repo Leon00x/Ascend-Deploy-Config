@@ -1,8 +1,9 @@
 import argparse
 import asyncio
 import logging
+import os
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from itertools import chain
 from types import SimpleNamespace
 
 import httpx
@@ -14,15 +15,7 @@ from prometheus_client.parser import text_string_to_metric_families
 SCRAPE_STATUS = "vllm_engine_scrape_up"
 OPENMETRICS_CONTENT_TYPE = "application/openmetrics-text; version=1.0.0; charset=utf-8"
 OPENMETRICS_EOF = b"# EOF\n"
-MAX_RESPONSE_BYTES = 32_000
 LOGGER = logging.getLogger(__name__)
-
-
-def aom_metric_name(name):
-    # Preserve the metric names seen in AOM and align OpenMetrics metadata with samples.
-    if name.startswith("vllm:"):
-        return "vllm_" + name[len("vllm:"):]
-    return name
 
 
 def encode_family(metric):
@@ -30,73 +23,98 @@ def encode_family(metric):
     return generate_latest(registry).removesuffix(OPENMETRICS_EOF)
 
 
-def split_family(metric, limit):
-    # Keep all buckets and totals for a histogram (or quantiles for a summary) together.
-    extra_label = {
-        "histogram": "le", "gaugehistogram": "le", "summary": "quantile",
-        "stateset": metric.name,
-    }.get(metric.type)
-    groups = {}
-    for sample in metric.samples:
-        key = tuple(sorted((name, value) for name, value in sample.labels.items()
-                           if name != extra_label))
-        groups.setdefault(key, []).append(sample)
-
-    fragment = Metric(metric.name, metric.documentation, metric.type, metric.unit)
-    header = encode_family(fragment)
-    block = bytearray(header)
-    skipped = 0
-    for samples in groups.values():
-        fragment.samples = samples
-        data = encode_family(fragment)[len(header):]
-        if len(header) + len(data) > limit:
-            skipped += 1
-            continue
-        if len(block) + len(data) > limit:
-            yield bytes(block)
-            block = bytearray(header)
-        block.extend(data)
-    if len(block) > len(header):
-        yield bytes(block)
-    if skipped or not groups:
-        LOGGER.warning("Skipping oversized OpenMetrics data for %s (%d label sets)",
-                       metric.name, skipped)
+def parse_engine(text):
+    metrics = [m for m in text_string_to_metric_families(text)
+               if m.name.startswith("vllm:") and not m.name.endswith("_created") and m.samples]
+    if not metrics:
+        raise ValueError("no vLLM metrics")
+    return metrics
 
 
-def split_scrape(families, status):
-    footer = encode_family(status) + OPENMETRICS_EOF
-    if len(footer) > MAX_RESPONSE_BYTES:
-        families = chain((status,), families)
-        footer = OPENMETRICS_EOF
-    limit = MAX_RESPONSE_BYTES - len(footer)
-    page = bytearray()
-    emitted = False
-    for family in families:
-        encoded = encode_family(family)
-        if len(encoded) <= limit:
-            if len(page) + len(encoded) > limit:
-                yield bytes(page) + footer
-                emitted = True
-                page.clear()
-            page.extend(encoded)
-            continue
+def merge_engines(role, results):
+    status = GaugeMetricFamily(SCRAPE_STATUS, "Whether the engine scrape succeeded.",
+                               labels=["node_role", "dp_rank"])
+    families = {}
+    for rank, metrics in enumerate(results):
+        status.add_metric([role, str(rank)], float(metrics is not None))
+        for metric in metrics or ():
+            # Rename both the family and its samples, keeping counter and histogram suffixes.
+            name = metric.name.replace(":", "_")
+            for sample in metric.samples:
+                if sample.name.endswith("_created"):
+                    continue
+                if name not in families:
+                    families[name] = Metric(name, metric.documentation, metric.type)
+                labels = {**sample.labels, "node_role": role, "dp_rank": str(rank)}
+                families[name].add_sample(sample.name.replace(":", "_"), labels,
+                                          sample.value, sample.timestamp)
+    return families, status
 
-        if page:
-            yield bytes(page) + footer
-            emitted = True
-            page.clear()
-        # Each fragment has its own TYPE/HELP lines. Emit separate responses.
-        for fragment in split_family(family, limit):
-            yield fragment + footer
-            emitted = True
-    if page or not emitted:
-        yield bytes(page) + footer
+
+def trailer(role, dropped, preceding_bytes):
+    # Include the size gauge itself and EOF in the byte count, even at a digit boundary.
+    prefix = ('# TYPE vllm_exporter_families_dropped gauge\n'
+              f'vllm_exporter_families_dropped{{node_role="{role}"}} {dropped}\n'
+              '# TYPE vllm_exporter_payload_bytes gauge\n'
+              f'vllm_exporter_payload_bytes{{node_role="{role}"}} ').encode()
+    base = preceding_bytes + len(prefix) + 1 + len(OPENMETRICS_EOF)
+    size = base + len(str(base))
+    size = base + len(str(size))
+    return prefix + str(size).encode() + b"\n" + OPENMETRICS_EOF
+
+
+# Only used for overflow ordering. New vLLM families are included automatically.
+DASHBOARD_HISTOGRAMS = {
+    "vllm_time_to_first_token_seconds", "vllm_request_time_per_output_token_seconds",
+    "vllm_inter_token_latency_seconds", "vllm_e2e_request_latency_seconds",
+    "vllm_request_queue_time_seconds", "vllm_request_prefill_time_seconds",
+    "vllm_request_decode_time_seconds",
+}
+
+
+@dataclass
+class Snapshot:
+    body: bytes
+    full_size: int
+    families: int
+    dropped: list[str]
+
+
+def render(role, results, limit):
+    families, status = merge_engines(role, results)
+    status_block = encode_family(status)
+    blocks = {name: encode_family(family) for name, family in families.items()}
+    total = len(status_block) + sum(map(len, blocks.values()))
+    full_size = total + len(trailer(role, 0, total))
+    if full_size > limit:
+        # HELP is optional. Keep TYPE, all samples and all original labels.
+        for name, block in blocks.items():
+            if block.startswith(b"# HELP "):
+                blocks[name] = block.partition(b"\n")[2]
+        total = len(status_block) + sum(map(len, blocks.values()))
+
+    dropped = []
+    if total + len(trailer(role, 0, total)) > limit:
+        # Never cut an individual bucket or a subset of ranks from a family.
+        def drop_priority(name):
+            if families[name].type != "histogram":
+                return 0
+            return 1 if name in DASHBOARD_HISTOGRAMS else 2
+
+        candidates = sorted(blocks, key=lambda n: (drop_priority(n), len(blocks[n]), n))
+        while total + len(trailer(role, len(dropped), total)) > limit:
+            name = candidates.pop()
+            total -= len(blocks.pop(name))
+            dropped.append(name)
+    body = b"".join(blocks.values()) + status_block + trailer(role, len(dropped), total)
+    return Snapshot(body, full_size, len(families), dropped)
 
 
 class EngineMetrics:
     def __init__(self, args):
         self.role = args.role
         self.ports = range(args.start_port, args.start_port + args.dp_size)
+        self.max_bytes = args.max_bytes
 
     async def fetch(self, client, port):
         try:
@@ -104,8 +122,9 @@ class EngineMetrics:
                 client.get(f"http://127.0.0.1:{port}/metrics"), timeout=2
             )
             response.raise_for_status()
-            return list(text_string_to_metric_families(response.text))
-        except (TimeoutError, asyncio.TimeoutError, httpx.HTTPError, ValueError):
+            return parse_engine(response.text)
+        except (TimeoutError, asyncio.TimeoutError, httpx.HTTPError, ValueError) as exc:
+            LOGGER.warning("Engine metrics unavailable: port=%d error=%s", port, exc)
             return None
 
     async def scrape(self):
@@ -114,22 +133,21 @@ class EngineMetrics:
         ) as client:
             return await asyncio.gather(*(self.fetch(client, port) for port in self.ports))
 
-    def collect(self):
-        families = {}
-        status = GaugeMetricFamily(SCRAPE_STATUS, "Whether the engine scrape succeeded.",
-                                   labels=["node_role", "dp_rank"])
-        for rank, metrics in enumerate(asyncio.run(self.scrape())):
-            status.add_metric([self.role, str(rank)], float(metrics is not None))
-            for metric in metrics or ():
-                if metric.name == SCRAPE_STATUS:
-                    continue
-                name = aom_metric_name(metric.name)
-                key = (name, metric.type)
-                family = families.setdefault(key, Metric(name, metric.documentation, metric.type))
-                for sample in metric.samples:
-                    labels = {**sample.labels, "node_role": self.role, "dp_rank": str(rank)}
-                    family.add_sample(aom_metric_name(sample.name), labels, sample.value, sample.timestamp)
-        return families.values(), status
+    def collect(self, check=False):
+        results = asyncio.run(self.scrape())
+        snapshot = render(self.role, results, self.max_bytes)
+        if snapshot.dropped:
+            LOGGER.warning("Metrics overflow: full_bytes=%d limit=%d dropped=%d families=%s",
+                           snapshot.full_size, self.max_bytes, len(snapshot.dropped),
+                           ",".join(snapshot.dropped))
+        if check:
+            up = sum(r is not None for r in results)
+            print(f"role={self.role} engines_up={up}/{len(results)} families={snapshot.families} "
+                  f"full_bytes={snapshot.full_size} payload_bytes={len(snapshot.body)} "
+                  f"limit={self.max_bytes} families_dropped={len(snapshot.dropped)}")
+            if snapshot.dropped or up != len(results):
+                raise SystemExit(1)
+        return snapshot.body
 
 
 class MetricsHandler(BaseHTTPRequestHandler):
@@ -137,30 +155,18 @@ class MetricsHandler(BaseHTTPRequestHandler):
         if self.path != "/metrics":
             self.send_error(404)
             return
-        body, part, total = self.server.metrics_response()
+        body = self.server.metrics.collect()
         self.send_response(200)
         self.send_header("Content-Type", OPENMETRICS_CONTENT_TYPE)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Metrics-Part", f"{part}/{total}")
         self.end_headers()
         self.wfile.write(body)
-        self.server.next_part += 1
 
     def log_request(self, code="-", size="-"):
         pass
 
 
 class MetricsServer(HTTPServer):
-    next_part = 0
-    parts = ()
-
-    def metrics_response(self):
-        if self.next_part >= len(self.parts):
-            families, status = self.metrics.collect()
-            self.parts = tuple(split_scrape(families, status))
-            self.next_part = 0
-        return self.parts[self.next_part], self.next_part + 1, len(self.parts)
-
     def get_request(self):
         connection, address = super().get_request()
         connection.settimeout(3)
@@ -170,13 +176,22 @@ class MetricsServer(HTTPServer):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--role", choices=("prefill", "decode"), required=True)
-    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--port", type=int, default=9100)
     parser.add_argument("--start-port", type=int, required=True)
-    parser.add_argument("--dp-size", type=int, required=True)
+    parser.add_argument("--dp-size", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--max-bytes", type=int, default=os.getenv("METRICS_MAX_BYTES", "240000"))
+    parser.add_argument("--check", action="store_true", help="Measure one scrape without opening a port.")
     args = parser.parse_args()
+    if args.max_bytes < 2048:
+        parser.error("--max-bytes must be at least 2048 to fit exporter and engine status metrics")
+    metrics = EngineMetrics(args)
+    if args.check:
+        metrics.collect(check=True)
+        return
     with MetricsServer(("0.0.0.0", args.port), MetricsHandler) as server:
-        server.metrics = EngineMetrics(args)
-        print(f"[INFO] Metrics exporter listening on port {args.port} ({args.role})", flush=True)
+        server.metrics = metrics
+        print(f"[INFO] Metrics exporter listening on port {args.port} "
+              f"({args.role}, max_bytes={args.max_bytes})", flush=True)
         server.serve_forever()
 
 

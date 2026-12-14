@@ -144,6 +144,8 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8 \
 | `DECODE_DP_SIZE` | `8` |
 | `DECODE_TP_SIZE` | `1` |
 | `NODE_ROLE` | `prefill` |
+| `METRICS_PORT` | `9100`，设为 `0` 关闭采集。 |
+| `METRICS_MAX_BYTES` | `240000`，单次响应正文的字节上限。若服务限额为 32 KB，填 `32000`。 |
 
 从旧版切换时，P、D 两个单元的并行度环境变量都要更新为表中的值，也可删除旧值并使用脚本默认值。
 
@@ -220,6 +222,8 @@ P 端等待 P `8001–8002` 和 D `8002–8009` 上全部 10 个引擎的 `/heal
 | `DECODE_DP_SIZE` | `8` |
 | `DECODE_TP_SIZE` | `1` |
 | `NODE_ROLE` | `decode` |
+| `METRICS_PORT` | `9100`，设为 `0` 关闭采集。 |
+| `METRICS_MAX_BYTES` | `240000`，单次响应正文的字节上限。若服务限额为 32 KB，填 `32000`。 |
 
 P、D 节点的五项并行度取值保持一致。D 引擎的 PCP 由入口脚本设为 `1`。两端的启动脚本和探针都从各自单元的容器环境读取 `NODE_ROLE`。修改引擎端口时，同步更新两端配置。
 
@@ -289,11 +293,23 @@ ModelArts HTTP :9100/metrics
   +-- D 容器 metrics_exporter.py --> 并发抓取本机 :8002–8009 的 /metrics
 ```
 
-响应保留各引擎的指标值，并附加 `node_role` 和 `dp_rank`。汇聚器统一把 vLLM 的 `vllm:` 前缀转为 `vllm_`，与现有 AOM 查询一致。在 AOM 查询 `vllm_engine_scrape_up`，默认应看到 `prefill` 的 2 条时序和 `decode` 的 8 条时序，正常时值均为 `1`。模型加载期间或单个引擎抓取失败时，对应时序为 `0`，其余可抓取的引擎继续上报。指标进程独立运行，服务退出时由入口脚本统一回收。
+端口范围按本机起始端口和 DP 数量计算。上图是默认配置。D 端若使用 DP4，范围为 `8002–8005`。每次请求都并发抓取本机各引擎，返回本轮数据。单个引擎抓取失败时，对应的 `vllm_engine_scrape_up` 为 `0`，其他引擎照常返回。指标进程由入口脚本统一回收。
 
-每次 `/metrics` 响应的正文最多为 **32,000 字节（32 KB）**。超过上限时，汇聚脚本将同一轮抓取结果按完整的指标组分片，并在后续请求中依次返回。每片都可以独立解析，并包含各引擎的 `vllm_engine_scrape_up`。响应头 `X-Metrics-Part` 显示当前分片与总片数。轮完一遍后，下次请求重新抓取引擎指标。手动请求该地址也会推进分片。
+脚本收集 `vllm:` 前缀下除 `_created` 外的业务指标，前缀转为 `vllm_`。各 Rank 的原始样本、直方图桶以及 `engine`、`model_name`、`position` 等原有标签均保留，另加 `node_role`、`dp_rank`。同一指标的 HELP 和 TYPE 各保留一份。需要查看总吞吐量时，在 AOM 中先对各条 Counter 计算速率再求和，例如 `sum(rate(vllm_generation_tokens_total{node_role="decode"}[5m]))`。同一实例接入多个服务时，查询需加服务过滤条件。
 
-两端可用 `METRICS_PORT` 覆盖默认值，页面端口随之调整。自定义端口需避开推理、DP RPC 和 KV 传输使用的端口。设为 `0` 可禁用指标汇聚。
+[ModelArts 国际站多机 PD 分离文档](https://support.huaweicloud.com/intl/en-us/inference-modelarts/inference2.0-modelarts-0086.html)列出的采集周期为 30 秒，单次响应上限为 240 KB。部署前按实际服务限额设置两端的 `METRICS_MAX_BYTES`，端口保持与页面配置一致。指标进程直接读取容器环境变量，命令行 `--max-bytes` 优先。
+
+单次响应超限时先省去业务指标的 HELP 文本。仍超限时按整组移除指标，先移除普通直方图，再移除核心时延直方图，最后处理其他指标。同一优先级先移除较大的组，保留的指标包含所有采集成功的 Rank 和完整桶。脚本记录 `Metrics overflow` 和移除的组名，下一次请求重新抓取。DP8 或标签较长的配置可能超限，需实际验证。
+
+### 不占用 9100 端口的单次检查
+
+在容器内使用新版脚本加 `--check`，可在切换前将脚本单独放在 `/tmp/metrics_exporter.py`。以下命令适用于 D 端 DP4。D 端 DP8 将 `--dp-size` 改为 `8`，P 端默认用 `--role prefill --start-port 8001 --dp-size 2`。
+
+```bash
+python3 /tmp/metrics_exporter.py --check --role decode --start-port 8002 --dp-size 4 --max-bytes 240000
+```
+
+`engines_up` 应等于配置的 DP 数，`families` 是抓到的业务指标组数，`full_bytes` 为完整正文大小，`payload_bytes` 为限制后的实际正文大小。检查时出现引擎失败或 `families_dropped` 大于零，命令退出码为 1。此命令只验证本机输出，不能验证 AOM 接收限额。上线后同时检查 AOM 的 `vllm_engine_scrape_up`、`vllm_exporter_payload_bytes` 和 `vllm_exporter_families_dropped`。
 
 ### 参考资料
 
@@ -310,7 +326,7 @@ ModelArts HTTP :9100/metrics
 | P→D 链路 | 从 ModelArts 入口调用 `POST /v1/chat/completions`，指定 `model=dsv41`。确认生成结果、P/D 两端日志和 KV 传输状态。 |
 | 长上下文 | 用 16K、128K 和接近 1M 的输入验证。输入 token 数加输出预算须在 `1048576` 以内。观察 TTFT、TPOT、P/D 显存和 D 端图回放。 |
 | 缓存回传 | 对同一会话重复同一长前缀，用请求 ID 核对 P 端 `prefill_cache` 日志。流式请求加 `"stream_options":{"include_usage":true}`，将最后一条带 `usage` 的消息与日志对照。 |
-| 指标 | 测量每个 `/metrics` 分片的正文，核对上限及 AOM 的 2 条 P、8 条 D 抓取状态。 |
+| 指标 | 在有流量时确认响应未超限、`vllm_exporter_families_dropped` 为 0，各 Rank 的 `vllm_engine_scrape_up` 均为 1，时序数与各端 DP 数一致。 |
 
 需要回退时，将 P、D 一起改回已记录的 0.32 SWR 镜像和启动、探针路径，并核对 `SCRIPTS_DIR` 与 `PROXY_SCRIPT` 的覆盖值。
 
