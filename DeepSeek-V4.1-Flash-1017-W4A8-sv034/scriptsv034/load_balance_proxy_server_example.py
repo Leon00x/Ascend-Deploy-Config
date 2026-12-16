@@ -1,7 +1,8 @@
 # Adapted from https://github.com/vllm-project/vllm/tests/v1/kv_connector/nixl_integration/toy_proxy_server.py
 
 # SPDX-License-Identifier: Apache-2.0
-# Based on vLLM Ascend v0.34.0rc1, with per-request prefill cache logging.
+# Based on vLLM Ascend v0.34.0rc1 with prefill cache logging and a backport of
+# https://github.com/vllm-project/vllm-ascend/pull/14036 for non-streaming responses.
 #
 # Tutorial: Using the Load Balance Proxy Server Example
 #
@@ -199,9 +200,14 @@ class SSEFrameParser:
         if not raw.strip():
             return None
         if not self._is_sse:
-            payload = json.loads(raw)
+            # A truncated or non-object plain JSON body is not a complete
+            # document; the caller decides what an EOF without one means.
+            try:
+                payload = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return None
             if not isinstance(payload, dict):
-                raise ValueError("Decoder response must be a JSON object")
+                return None
             return SSEFrame(payload, False, raw)
         # Preserve the existing tolerance for a valid final event without a
         # blank line, but never expose a partial JSON event to the client.
@@ -295,6 +301,11 @@ def update_cached_tokens_in_chunk(chunk_json: dict, cached_tokens: int | None) -
 def encode_response_chunk(chunk_json: dict, is_sse: bool) -> bytes:
     chunk = json.dumps(chunk_json, ensure_ascii=False).encode("utf-8")
     return b"data: " + chunk + b"\n\n" if is_sse else chunk
+
+
+class IncompleteNonStreamResponseError(RuntimeError):
+    """Raised when a non-streaming decode backend ends its response without a
+    complete JSON document (empty, sentinel-only or truncated body)."""
 
 
 global_args: argparse.Namespace | None = None
@@ -1276,6 +1287,8 @@ async def handle_completions_impl(api: str, request: Request):
             try:
                 while retry:
                     retry = False
+                    # A recompute starts a new document but keeps the first Prefill hit count.
+                    final_document = {}
                     if preopened_gen is not None:
                         # First iteration: consume the decode stream pre-opened by the
                         # caller so initial 4xx/5xx could be returned with the real status.
@@ -1300,20 +1313,16 @@ async def handle_completions_impl(api: str, request: Request):
                                     yield frame.raw
                                 continue
                             chunk_json = frame.payload
-                            is_sse = frame.is_sse
                             choices = chunk_json.get("choices", [])
-                            # A frame is re-encoded only when the proxy has to
-                            # rewrite its payload (cached-token injection, or
-                            # the non-streaming reply). Otherwise the original
-                            # bytes are forwarded unchanged.
-                            out_chunk = frame.raw
                             if not choices:
-                                if update_cached_tokens_in_chunk(chunk_json, reported_prefiller_cached_tokens):
-                                    out_chunk = encode_response_chunk(chunk_json, is_sse)
-                                yield out_chunk
+                                if not stream_flag:
+                                    # A separate usage frame must not overwrite the actual choices.
+                                    final_document.update((k, v) for k, v in chunk_json.items() if k != "choices")
+                                elif update_cached_tokens_in_chunk(chunk_json, reported_prefiller_cached_tokens):
+                                    yield encode_response_chunk(chunk_json, frame.is_sse)
+                                else:
+                                    yield frame.raw
                                 continue
-                            if not stream_flag:
-                                out_chunk = encode_response_chunk(chunk_json, is_sse)
 
                             choice = choices[0]
                             delta = choice.get("delta") or {}
@@ -1322,7 +1331,7 @@ async def handle_completions_impl(api: str, request: Request):
                             generated_token += content
 
                             stop_reason = choice.get("stop_reason")
-                            usage = chunk_json.get("usage", {})
+                            usage = chunk_json.get("usage") or {}
                             completion_tokens = (
                                 (completion_tokens + 1)
                                 if stream_flag
@@ -1366,13 +1375,23 @@ async def handle_completions_impl(api: str, request: Request):
                                     req_data["max_tokens"],
                                 )
                                 break
-                            if retry_count > 0 and not stream_flag:
+                            if stream_flag:
+                                yield frame.raw
+                                continue
+                            if retry_count > 0:
                                 if chat_flag:
                                     choice["message"]["content"] = generated_token
                                 else:
                                     choice["text"] = generated_token
-                                out_chunk = encode_response_chunk(chunk_json, is_sse)
-                            yield out_chunk
+                            final_document.update(chunk_json)
+
+                    if not stream_flag and not retry:
+                        if not final_document.get("choices"):
+                            raise IncompleteNonStreamResponseError(
+                                f"decode backend returned no complete response for request {instance_info.request_id}"
+                            )
+                        update_cached_tokens_in_chunk(final_document, reported_prefiller_cached_tokens)
+                        yield encode_response_chunk(final_document, False)
             except asyncio.CancelledError:
                 logger.warning(
                     "Streaming from decoder %s:%s was cancelled; releasing request %s resources",
@@ -1389,13 +1408,23 @@ async def handle_completions_impl(api: str, request: Request):
                     exc,
                     instance_info.request_id,
                 )
+                if not stream_flag:
+                    raise
             finally:
                 await _finish_instance(runtime, instance_info, release_prefill_kv=not released_kv)
                 released_kv = True
                 request_released = True
 
-        media_type = "text/event-stream; charset=utf-8" if stream_flag else "application/json"
-        return StreamingResponse(generate_stream(), media_type=media_type)
+        if stream_flag:
+            return StreamingResponse(generate_stream(), media_type="text/event-stream; charset=utf-8")
+        # Drain the generator before committing HTTP 200 so Decode errors can still propagate.
+        body = b"".join([chunk async for chunk in generate_stream()])
+        return Response(content=body, media_type="application/json")
+    except IncompleteNonStreamResponseError as exc:
+        return JSONResponse(
+            status_code=502,
+            content={"error": {"message": str(exc), "type": "upstream_error", "code": "decode_backend_incomplete"}},
+        )
     except Exception as e:
         import traceback
 

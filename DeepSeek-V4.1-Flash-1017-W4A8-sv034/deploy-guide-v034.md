@@ -62,7 +62,7 @@ D 容器（NODE_ROLE=decode）
       +-- run_dp_template_d.sh（执行 8 次）--> vllm serve :8002–8009
 ```
 
-`entrypoint.sh` 默认启动同目录下的 `load_balance_proxy_server_example.py`，基于社区 `v0.34.0rc1` 并加入 P 端缓存日志。`prefill_cache_log.py` 与代理放在同一目录。若从旧环境继承了 `PROXY_SCRIPT`，清除该设置或指向 `/sfs/scriptsv034/load_balance_proxy_server_example.py`，再重启 P 实例使日志生效。
+`entrypoint.sh` 默认启动同目录下的 `load_balance_proxy_server_example.py`，基于社区 `v0.34.0rc1`，加入 P 端缓存日志，并移植了[上游 PR #14036 的非流式响应修复](https://github.com/vllm-project/vllm-ascend/pull/14036)。`prefill_cache_log.py` 与代理放在同一目录。若从旧环境继承了 `PROXY_SCRIPT`，清除该设置或指向 `/sfs/scriptsv034/load_balance_proxy_server_example.py`，更新挂载的代理脚本后重启 P 实例，使修复生效。
 
 ## 1. 环境准备
 
@@ -325,7 +325,7 @@ python3 /tmp/metrics_exporter.py --check --role decode --start-port 8002 --dp-si
 | 冷启动和探针 | 确认两端满足 Engram 共享内存要求，并分别看到 2 个 P 和 8 个 D 引擎就绪。P 代理应在全部后端通过 `/health` 后就绪。 |
 | P→D 链路 | 从 ModelArts 入口调用 `POST /v1/chat/completions`，指定 `model=dsv41`。确认生成结果、P/D 两端日志和 KV 传输状态。 |
 | 长上下文 | 用 16K、128K 和接近 1M 的输入验证。输入 token 数加输出预算须在 `1048576` 以内。观察 TTFT、TPOT、P/D 显存和 D 端图回放。 |
-| 缓存回传 | 对同一会话重复同一长前缀，用请求 ID 核对 P 端 `prefill_cache` 日志。流式请求加 `"stream_options":{"include_usage":true}`，将最后一条带 `usage` 的消息与日志对照。 |
+| 缓存回传 | 对同一会话重复同一长前缀，用请求 ID 核对 P 端 `prefill_cache` 日志。分别将非流式 JSON 和流式末尾 `usage` 帧的 `cached_tokens` 与对应请求日志核对。流式请求加 `"stream_options":{"include_usage":true}`。 |
 | 指标 | 在有流量时确认响应未超限、`vllm_exporter_families_dropped` 为 0，各 Rank 的 `vllm_engine_scrape_up` 均为 1，时序数与各端 DP 数一致。 |
 
 需要回退时，将 P、D 一起改回已记录的 0.32 SWR 镜像和启动、探针路径，并核对 `SCRIPTS_DIR` 与 `PROXY_SCRIPT` 的覆盖值。
@@ -345,4 +345,4 @@ P 端的 `scriptsv034/run_dp_template_p.sh` 已开启以下两个参数。更新
 - `--enable-log-requests` 开启请求详情日志。在 ModelArts 的 P 容器日志中按请求 ID 排查请求是否到达。INFO 级别记录请求 ID 和参数，DEBUG 级别可能记录输入文本和 token ID。生产环境建议使用 INFO。这个开关不会逐条记录缓存命中数。
 - `--enable-prompt-tokens-details` 让 P 在内部响应中返回 `usage.prompt_tokens_details.cached_tokens`。单条请求的前缀缓存命中率可用日志里的 `cached_tokens / prompt_tokens × 100%` 计算。
 
-用同一份较长输入连续发两次请求，并确认两次路由到同一 P rank。官方 0.34 代理只在 `choices` 为空的响应帧回填 P 端缓存数。常见的非流式 JSON 响应带有 `choices`，其中的 `usage` 沿用 D 端数据。流式末尾的 `usage` 帧可以回填，P 缺少缓存字段时客户端收到 `0`。按请求 ID 核对 P 代理日志可以区分这几种情况。 [0.34 代理回填源码](https://github.com/vllm-project/vllm-ascend/blob/v0.34.0rc1/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py#L1290)
+在 `/v1/chat/completions` 或 `/v1/completions` 上用同一份较长输入连续请求两次。每次使用不同的 `X-Request-Id`，确认请求落在同一 P rank。非流式请求检查完整 JSON 中的 `usage.prompt_tokens_details.cached_tokens`，流式请求启用 `stream_options.include_usage` 后检查末尾的 `usage` 帧。两者都取首次预填充的命中数，D 返回的其他 Token 统计保持不变。P 缺少缓存字段时，代理在已有的 `usage` 中回填 `0`，日志仍显示 `missing`。若 D 的非流式响应为空、JSON 被截断或只有统计信息，代理返回 HTTP 502 和 `decode_backend_incomplete`。
