@@ -18,7 +18,13 @@ def parse_args():
     parser.add_argument('--dp-address', required=True)
     parser.add_argument('--dp-rpc-port', type=int, default=29500)
     parser.add_argument('--vllm-start-port', type=int, default=9000)
+    # Keep vLLM options out of the launcher's own argparse namespace.
+    parser.add_argument('vllm_args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.vllm_args:
+        if args.vllm_args[0] != '--':
+            parser.error('expected -- before vLLM arguments')
+        args.vllm_args = args.vllm_args[1:]
     args.template = args.template.resolve()
     if not args.template.is_file():
         parser.error(f'template not found: {args.template}')
@@ -41,6 +47,9 @@ def active_groups(processes):
             os.killpg(process.pid, 0)
         except ProcessLookupError:
             continue
+        except PermissionError:
+            # A group may still exist while its leader exits. Poll again on the next pass.
+            pass
         active.append(process)
     return active
 
@@ -51,6 +60,9 @@ def signal_groups(processes, sig):
             os.killpg(process.pid, sig)
         except ProcessLookupError:
             pass
+        except PermissionError as error:
+            # Keep cleaning up the other ranks and preserve the original exit status.
+            print(f'[WARN] Cannot send {sig.name} to group {process.pid}: {error}', file=sys.stderr)
 
 
 def stop_workers(processes):
@@ -87,7 +99,8 @@ def launch(args):
             first_device = index * devices_per_rank
             devices = ','.join(str(device) for device in range(first_device, first_device + devices_per_rank))
             command = ['bash', str(args.template), devices, str(port), str(args.dp_size),
-                       str(rank), args.dp_address, str(args.dp_rpc_port), str(args.tp_size), str(args.pcp_size)]
+                       str(rank), args.dp_address, str(args.dp_rpc_port), str(args.tp_size), str(args.pcp_size),
+                       *args.vllm_args]
             print(f'[INFO] Launching DP rank={rank} port={port} devices={devices}', flush=True)
             processes.append(subprocess.Popen(command, start_new_session=True))
 

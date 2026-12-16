@@ -1,5 +1,6 @@
 """Exercise the sv034 proxy routes against in-memory Prefill and Decode engines."""
 
+import asyncio
 import json
 import sys
 import unittest
@@ -26,6 +27,7 @@ class TestCachedTokens(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.p_usage = {"prompt_tokens": 600, "prompt_tokens_details": {"cached_tokens": 512}}
         self.prefill_calls = 0
+        self.prefill_bodies = {}
         self.cache_log = Mock()
         self.scheduler = proxy.SharedProxyScheduler([("prefill", 8001)], [("decode", 8002)])
         runtime = proxy.WorkerRuntime(self.scheduler)
@@ -44,6 +46,8 @@ class TestCachedTokens(unittest.IsolatedAsyncioTestCase):
         if request.url.host == "prefill":
             self.assertFalse(json.loads(request.content)["stream"])
             self.prefill_calls += 1
+            if self.prefill_calls in self.prefill_bodies:
+                return httpx.Response(200, content=self.prefill_bodies[self.prefill_calls])
             usage = self.p_usage if self.prefill_calls == 1 else {"prompt_tokens_details": {"cached_tokens": 999}}
             return httpx.Response(200, json={"usage": usage, "kv_transfer_params": {"ok": True}})
         return self.replies.pop(0)
@@ -60,6 +64,7 @@ class TestCachedTokens(unittest.IsolatedAsyncioTestCase):
         route = "/v1/chat/completions" if chat else "/v1/completions"
         response = await self.client.post(route, json=data, headers={"X-Request-Id": "case-1"})
         self.assertEqual(self.scheduler.request_num, 0)
+        self.assertEqual(self.scheduler.prefillers["prefill:8001"].active_kv_cache, 0)
         self.assertEqual(self.replies, [])
         return response
 
@@ -82,6 +87,45 @@ class TestCachedTokens(unittest.IsolatedAsyncioTestCase):
         doc = {"choices": [{"text": "ok"}], "usage": {"prompt_tokens_details": {"cached_tokens": 599}}}
         response = await self.call(httpx.Response(200, json=doc), chat=False)
         self.assertEqual(response.json()["usage"]["prompt_tokens_details"]["cached_tokens"], 0)
+        self.cache_log.record.assert_called_once_with("case-1", "prefill:8001", self.p_usage)
+
+    async def test_invalid_prefill_usage_logs_missing_and_reports_zero(self):
+        invalid = [
+            "bad",
+            {"prompt_tokens_details": "bad"},
+            {"prompt_tokens_details": {"cached_tokens": True}},
+            {"prompt_tokens_details": {"cached_tokens": -1}},
+        ]
+        with self.assertLogs(proxy.logger, level="INFO") as logs:
+            writer = proxy.PrefillCacheLog(proxy.logger)
+            self.enterContext(patch.object(proxy, "prefill_cache_log", writer))
+            try:
+                for usage in invalid:
+                    with self.subTest(usage=usage):
+                        self.prefill_bodies[self.prefill_calls + 1] = json.dumps({"usage": usage}).encode()
+                        doc = {"choices": [{"text": "ok"}], "usage": {}}
+                        response = await self.call(httpx.Response(200, json=doc), chat=False)
+                        self.assertEqual(response.json()["usage"]["prompt_tokens_details"]["cached_tokens"], 0)
+            finally:
+                await asyncio.to_thread(writer.close)
+        self.assertEqual(sum("cached_tokens=missing" in line for line in logs.output), len(invalid))
+
+    async def test_incomplete_prefill_releases_request_before_decode(self):
+        for body in (b"", b'{"usage":', b"[]"):
+            with self.subTest(body=body):
+                self.prefill_bodies[self.prefill_calls + 1] = body
+                response = await self.call()
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.json()["error"]["code"], "prefill_backend_incomplete")
+        self.cache_log.record.assert_not_called()
+
+    async def test_incomplete_prefill_during_recompute_releases_reservation(self):
+        self.prefill_bodies[2] = b'{"usage":'
+        partial = {"choices": [{"text": "a", "stop_reason": "recomputed"}], "usage": {"completion_tokens": 1}}
+        with self.assertLogs(proxy.logger, level="ERROR"):
+            response = await self.call(httpx.Response(200, json=partial), chat=False)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["error"]["code"], "prefill_backend_incomplete")
         self.cache_log.record.assert_called_once_with("case-1", "prefill:8001", self.p_usage)
 
     async def test_nonstream_merges_separate_usage_without_overwriting_choices(self):

@@ -7,8 +7,19 @@ fail() {
 }
 
 SCRIPT_DIR="${SCRIPTS_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
-ROLE="${NODE_ROLE:-${1:-}}"
-[[ "$ROLE" == prefill || "$ROLE" == decode ]] || fail 'Usage: bash entrypoint.sh prefill|decode (or set NODE_ROLE)'
+ROLE="${NODE_ROLE:-}"
+if [[ "${1:-}" == prefill || "${1:-}" == decode ]]; then
+    [[ -z "$ROLE" || "$ROLE" == "$1" ]] || fail "NODE_ROLE=$ROLE conflicts with $1"
+    ROLE="$1"
+    shift
+fi
+for arg in "$@"; do
+    if [[ "$arg" == --help || "$arg" == -h ]]; then
+        exec python3 "$SCRIPT_DIR/vllm_args.py" --help
+    fi
+done
+[[ "$ROLE" == prefill || "$ROLE" == decode ]] ||
+    fail 'Usage: bash entrypoint.sh [prefill|decode] [vLLM options] (or set NODE_ROLE)'
 
 PREFILL_PORT="${PREFILL_PORT:-8001}"
 DECODE_PORT="${DECODE_PORT:-8002}"
@@ -26,6 +37,11 @@ LAUNCHER="${SCRIPT_DIR}/launch_online_dp.py"
 
 [[ "$ENABLE_MEMCACHE_POOL" == 0 || "$ENABLE_MEMCACHE_POOL" == 1 ]] ||
     fail 'ENABLE_MEMCACHE_POOL must be 0 or 1'
+# Reject invalid tuning options before waiting for the rank table or Memcache.
+[[ -r "$SCRIPT_DIR/vllm_args.py" ]] || fail "Missing $SCRIPT_DIR/vllm_args.py"
+if (( $# )); then
+    python3 "$SCRIPT_DIR/vllm_args.py" "$ROLE" "$ENABLE_MEMCACHE_POOL" "$@"
+fi
 for name in PREFILL_PORT DECODE_PORT PROXY_PORT DP_RPC_PORT HEALTH_CHECK_TIMEOUT_S HEALTH_CHECK_INTERVAL_S; do
     [[ "${!name}" =~ ^[1-9][0-9]{0,8}$ ]] || fail "$name must be a positive decimal integer"
 done
@@ -81,7 +97,7 @@ export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1,localhost,$PREFILL_IP,$DECODE_
 echo "[INFO] role=$ROLE prefill=$PREFILL_IP:$PREFILL_PORT decode=$DECODE_IP:$DECODE_PORT interface=$NET_INTERFACE dp=$DP_SIZE tp=$TP_SIZE pcp=$PCP_SIZE"
 engine=(python3 -u "$LAUNCHER" --template "$TEMPLATE" --dp-size "$DP_SIZE"
     --tp-size "$TP_SIZE" --pcp-size "$PCP_SIZE" --dp-address "$POD_IP" --dp-rpc-port "$DP_RPC_PORT"
-    --vllm-start-port "$START_PORT")
+    --vllm-start-port "$START_PORT" -- "$@")
 LAUNCH_PID= PROXY_PID= METRICS_PID= META_PID= MEMCACHE_DIR=
 cleanup() {
     trap '' TERM INT

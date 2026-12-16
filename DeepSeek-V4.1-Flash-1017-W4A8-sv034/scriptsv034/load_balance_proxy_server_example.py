@@ -142,7 +142,7 @@ import regex as re
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from prefill_cache_log import PrefillCacheLog
+from prefill_cache_log import PrefillCacheLog, cached_token_count
 
 SSE_FRAME_SEPARATOR = re.compile(rb"\r?\n\r?\n")
 
@@ -277,13 +277,6 @@ class InstanceInfo:
 TAINT_PRIORITY = 1e15
 
 
-def extract_cached_tokens(response_json: dict) -> int | None:
-    usage = response_json.get("usage") or {}
-    prompt_tokens_details = usage.get("prompt_tokens_details") or {}
-    cached_tokens = prompt_tokens_details.get("cached_tokens")
-    return cached_tokens if isinstance(cached_tokens, int) else 0
-
-
 def update_cached_tokens_in_chunk(chunk_json: dict, cached_tokens: int | None) -> bool:
     if cached_tokens is None:
         return False
@@ -304,8 +297,11 @@ def encode_response_chunk(chunk_json: dict, is_sse: bool) -> bytes:
 
 
 class IncompleteNonStreamResponseError(RuntimeError):
-    """Raised when a non-streaming decode backend ends its response without a
-    complete JSON document (empty, sentinel-only or truncated body)."""
+    """The backend ended a non-streaming response without a complete JSON object."""
+
+    def __init__(self, message: str, *, code: str = "decode_backend_incomplete"):
+        super().__init__(message)
+        self.code = code
 
 
 global_args: argparse.Namespace | None = None
@@ -1126,17 +1122,25 @@ async def assign_instances(
             max_retries=args.max_retries,
             base_delay=args.retry_delay,
         )
+        try:
+            response_json = response.json()
+        except ValueError:
+            response_json = None
+        if not isinstance(response_json, dict):
+            raise IncompleteNonStreamResponseError(
+                f"prefill backend returned no complete response for request {request_id}",
+                code="prefill_backend_incomplete",
+            )
+        kv_transfer_params = response_json.get("kv_transfer_params", {})
+        if kv_transfer_params:
+            req_data["kv_transfer_params"] = kv_transfer_params
+        usage = response_json.get("usage")
+        if is_initial_request and prefill_cache_log is not None:
+            prefill_cache_log.record(request_id, prefiller_key, usage)
+        prefiller_cached_tokens = cached_token_count(usage) or 0
     except (Exception, asyncio.CancelledError):
         await _abort_prefill_selection(runtime, prefiller_key, prefiller_score, is_initial_request=is_initial_request)
         raise
-
-    response_json = response.json()
-    kv_transfer_params = response_json.get("kv_transfer_params", {})
-    if kv_transfer_params:
-        req_data["kv_transfer_params"] = kv_transfer_params
-    if is_initial_request and prefill_cache_log is not None:
-        prefill_cache_log.record(request_id, prefiller_key, response_json.get("usage"))
-    prefiller_cached_tokens = extract_cached_tokens(response_json)
 
     decoder_key = None
     try:
@@ -1423,7 +1427,7 @@ async def handle_completions_impl(api: str, request: Request):
     except IncompleteNonStreamResponseError as exc:
         return JSONResponse(
             status_code=502,
-            content={"error": {"message": str(exc), "type": "upstream_error", "code": "decode_backend_incomplete"}},
+            content={"error": {"message": str(exc), "type": "upstream_error", "code": exc.code}},
         )
     except Exception as e:
         import traceback

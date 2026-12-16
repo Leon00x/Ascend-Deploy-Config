@@ -7,6 +7,12 @@ from time import monotonic
 from urllib.parse import quote
 
 
+def cached_token_count(usage):
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    count = details.get("cached_tokens") if isinstance(details, dict) else None
+    return count if type(count) is int and count >= 0 else None
+
+
 class PrefillCacheLog:
     def __init__(self, logger: logging.Logger, capacity: int = 4096):
         self._logger = logger
@@ -19,15 +25,13 @@ class PrefillCacheLog:
     def record(self, request_id, endpoint, usage):
         if not self._logger.isEnabledFor(logging.INFO):
             return
-        usage = usage or {}
-        details = usage.get("prompt_tokens_details") or {}
-        prompt_tokens = usage.get("prompt_tokens")
-        cached_tokens = details.get("cached_tokens")
+        prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        cached_tokens = cached_token_count(usage)
         entry = (
             request_id[:256] if isinstance(request_id, str) else "missing",
             endpoint,
             prompt_tokens if type(prompt_tokens) is int else "missing",
-            cached_tokens if type(cached_tokens) is int else "missing",
+            cached_tokens if cached_tokens is not None else "missing",
         )
         try:
             self._queue.put_nowait(entry)

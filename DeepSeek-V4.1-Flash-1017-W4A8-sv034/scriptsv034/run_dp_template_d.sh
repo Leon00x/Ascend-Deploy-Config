@@ -26,7 +26,8 @@ if [[ -z "$kv_transfer_config" ]]; then
         "kv_connector_extra_config":{"pull_transfer_mode":"batch"}}'
 fi
 
-exec vllm serve /sfs/model/weight \
+# The first eight arguments belong to launch_online_dp.py.
+exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/vllm_args.py" serve /sfs/model/weight \
     --host 0.0.0.0 \
     --port "$2" \
     "${parallel_args[@]}" \
@@ -34,7 +35,7 @@ exec vllm serve /sfs/model/weight \
     --seed 1024 \
     --served-model-name dsv41 \
     --max-model-len 1048576 \
-    --max-num-batched-tokens 1024 \
+    --max-num-batched-tokens 512 \
     --max-num-seqs 72 \
     "$scheduling_arg" \
     --block-size 128 \
@@ -62,4 +63,5 @@ exec vllm serve /sfs/model/weight \
         "enable_flashcomm1":false,
         "multistream_overlap_shared_expert":true,
         "recompute_scheduler_enable":true
-    }'
+    }' \
+    -- "${@:9}"
