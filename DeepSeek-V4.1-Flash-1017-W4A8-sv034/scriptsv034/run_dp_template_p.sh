@@ -11,9 +11,9 @@ export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_RT_VISIBLE_DEVICES="$1"
 export HCCL_INTRA_ROCE_ENABLE=1
 
-dp_args=()
+parallel_args=(--tensor-parallel-size "$7" --prefill-context-parallel-size "$8")
 if (( $3 > 1 )); then
-    dp_args=(--data-parallel-size "$3" --data-parallel-rank "$4"
+    parallel_args+=(--data-parallel-size "$3" --data-parallel-rank "$4"
         --data-parallel-address "$5" --data-parallel-rpc-port "$6")
 fi
 
@@ -26,14 +26,12 @@ fi
 exec vllm serve /sfs/model/weight \
     --host 0.0.0.0 \
     --port "$2" \
-    "${dp_args[@]}" \
-    --tensor-parallel-size "$7" \
-    --prefill-context-parallel-size "$8" \
+    "${parallel_args[@]}" \
     --enable-expert-parallel \
     --seed 1024 \
     --served-model-name dsv41 \
     --max-model-len 1048576 \
-    --max-num-batched-tokens 4096 \
+    --max-num-batched-tokens 8192 \
     --max-num-seqs 16 \
     --speculative-config '{"num_speculative_tokens":5,"method":"dspark"}' \
     --trust-remote-code \

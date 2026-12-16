@@ -1,6 +1,6 @@
 # ModelArts 部署指南（v0.34.0rc / Model Runner V2）
 
-本指南用于在 ModelArts 上部署 DeepSeek V4.1 Flash 1017 W4A8 的 1P1D 服务。本地新版脚本位于 `scriptsv034/`。P、D 各用一台 8 NPU 实例，均使用 Model Runner V2。引擎参数采用官方 A2 W4A8 示例，挂载、业务入口和指标采集按本指南配置。[vLLM Ascend A2 1P1D 示例](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment)
+本指南用于在 ModelArts 上部署 DeepSeek V4.1 Flash 1017 W4A8 的 1P1D 服务。本地新版脚本位于 `scriptsv034/`。P、D 各用一台 8 NPU 实例，均使用 Model Runner V2。本方案在官方 A2 W4A8 示例基础上调整了并行度和每轮 token 预算。P 默认使用 DP1/TP2/PCP4，D 默认使用 DP4/TP2。每个 DP rank 的 token 预算分别为 8192 和 1024。[vLLM Ascend A2 1P1D 示例](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment)
 
 ## 0. 部署架构
 
@@ -11,8 +11,8 @@
 | 环节 | 脚本 | 运行位置 | 作用 |
 | --- | --- | --- | --- |
 | 推理入口与响应返回 | `load_balance_proxy_server_example.py` | P | 在 `8000` 接收请求，先调用 P 引擎，再携带 KV 传输参数调用一个 D rank，最后将生成结果返回给客户端。 |
-| 预填充 | `run_dp_template_p.sh` | P | 启动监听 `8001–8002` 的 2 个预填充引擎。被选中的 P rank 处理请求，并向 D rank 直传 KV Cache。 |
-| 解码 | `run_dp_template_d.sh` | D | 启动监听 `8002–8009` 的 8 个解码引擎。被选中的 D rank 生成结果并返回给 P 代理。 |
+| 预填充 | `run_dp_template_p.sh` | P | 启动 1 个预填充引擎，监听 `8001`，向选中的 D rank 直传 KV Cache。 |
+| 解码 | `run_dp_template_d.sh` | D | 启动监听 `8002–8005` 的 4 个解码引擎。被选中的 D rank 生成结果并返回给 P 代理。 |
 | 容器启动 | `entrypoint.sh` | P、D | 读取节点角色，启动本机 DP 启动器和指标进程。启用池化时由 P 启动并监控 MetaService，D 等 MetaService 和 P 引擎就绪。P 在全部后端就绪后启动代理。 |
 | 节点地址解析 | `get_ip.py` | P、D | 从 ModelArts 注入的 Rank Table 解析 P、D 节点 IP，供入口脚本配置引擎和代理。 |
 | 引擎进程管理 | `launch_online_dp.py` | P、D | 每个 DP rank 分配 `TP × PCP` 张 NPU 和一个 HTTP 端口，执行对应的模板，监控并回收引擎进程。 |
@@ -28,10 +28,10 @@
       |
       +--> P 容器 :8000（load_balance_proxy_server_example.py）
            |
-           +-- [1] 预填充请求 --> 选中的 P rank :8001–8002（DP2/TP1/PCP4）
-           |       代理 <-- KV 传输参数 <-- 选中的 P rank
+           +-- [1] 预填充请求 --> P 引擎 :8001（DP1/TP2/PCP4）
+           |       代理 <-- KV 传输参数 <-- P 引擎
            |
-           +-- [2] 携带 KV 传输参数，调用一个 D rank :8002–8009（DP8/TP1）
+           +-- [2] 携带 KV 传输参数，调用一个 D rank :8002–8005（DP4/TP2）
 
 [3] P 引擎 -- KV Cache 直传（MooncakeConnectorV2）--> 选中的 D 引擎
     KV 基础端口：P 30000，D 30100
@@ -40,7 +40,7 @@
 
 推理代理只在 P 容器运行，负责转发 HTTP 请求、KV 传输参数和生成结果。P、D 引擎通过 `MooncakeConnectorV2` 以批量 pull 模式直接传输 KV Cache。P 使用本地前缀缓存。默认采用无池化 1P1D，也可按第 1 节启用 Memcache 池化，让 P、D 引擎通过 `AscendStoreConnector` 访问共享 KV Cache。
 
-每个引擎的 HTTP 端口等于本角色的起始端口加本机 rank 编号。P、D 使用各自的容器 IP，因此都可以监听 `8002`。两端各自使用 `29500` 作为默认 DP RPC 端口。
+每个引擎的 HTTP 端口等于本角色的起始端口加本机 DP rank 编号。DP 大于 1 时使用 DP RPC 端口，默认值为 `29500`。默认拓扑下只有 D 端使用该端口。
 
 ### 启动脚本与进程
 
@@ -50,8 +50,8 @@ P 容器（NODE_ROLE=prefill）
   +-- get_ip.py：解析 P、D IP
   +-- [启用池化时] 启动 MetaService，等 5000、6000、18000 就绪
   +-- launch_online_dp.py
-  |   +-- run_dp_template_p.sh（执行 2 次）--> vllm serve :8001–8002
-  +-- 等 P :8001–8002 和 D :8002–8009 的 /health 全部返回 200
+  |   +-- run_dp_template_p.sh（执行 1 次）--> vllm serve :8001
+  +-- 等 P :8001 和 D :8002–8005 的 /health 全部返回 200
       +-- load_balance_proxy_server_example.py :8000
 
 D 容器（NODE_ROLE=decode）
@@ -59,7 +59,7 @@ D 容器（NODE_ROLE=decode）
   +-- get_ip.py：解析 P、D IP
   +-- [启用池化时] 等 P 的 MetaService 和 P 引擎就绪
   +-- launch_online_dp.py
-      +-- run_dp_template_d.sh（执行 8 次）--> vllm serve :8002–8009
+      +-- run_dp_template_d.sh（执行 4 次）--> vllm serve :8002–8005
 ```
 
 `entrypoint.sh` 默认启动同目录下的 `load_balance_proxy_server_example.py`，基于社区 `v0.34.0rc1`，加入 P 端缓存日志，并移植了[上游 PR #14036 的非流式响应修复](https://github.com/vllm-project/vllm-ascend/pull/14036)。`prefill_cache_log.py` 与代理放在同一目录。若从旧环境继承了 `PROXY_SCRIPT`，清除该设置或指向 `/sfs/scriptsv034/load_balance_proxy_server_example.py`，更新挂载的代理脚本后重启 P 实例，使修复生效。
@@ -86,7 +86,7 @@ docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 
 ### Engram 共享内存与网络
 
-P、D 都使用主机内存保存 Engram 表，并供本机 DP rank 共享。社区 A2 示例要求宿主机 IPC（Docker 的 `--ipc=host`）或容器内至少 **320 GiB 的 `/dev/shm`**。在 ModelArts 中向资源池管理员确认两端实例的 IPC、共享内存和主机内存预算，可在容器内用 `df -h /dev/shm` 查看挂载容量。这个条件用于 Engram，同无池化 1P1D 一起验收。 [社区 A2 1P1D 说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment)
+P、D 都使用主机内存保存 Engram 表，并在本机共享对应的 TP 分片。社区 A2 示例要求宿主机 IPC（Docker 的 `--ipc=host`）或容器内至少 **320 GiB 的 `/dev/shm`**。在 ModelArts 中向资源池管理员确认两端实例的 IPC、共享内存和主机内存预算，可在容器内用 `df -h /dev/shm` 查看挂载容量。这个条件用于 Engram，同无池化 1P1D 一起验收。 [社区 A2 1P1D 说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment)
 
 确认 Rank Table 中的 P、D IP 走同一服务网络。脚本根据到对端的路由选择网卡，平台有多个可用网卡时可用 `NET_INTERFACE` 指定。确保引擎端口、DP RPC 和 Mooncake 基础端口及其派生端口可达。 [0.34 Mooncake 多机传输说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/features/pd_disaggregation_mooncake_multi_node.html)
 
@@ -138,11 +138,11 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8 \
 
 | 变量名 | 值 |
 | --- | --- |
-| `PREFILL_DP_SIZE` | `2` |
-| `PREFILL_TP_SIZE` | `1` |
+| `PREFILL_DP_SIZE` | `1` |
+| `PREFILL_TP_SIZE` | `2` |
 | `PREFILL_PCP_SIZE` | `4` |
-| `DECODE_DP_SIZE` | `8` |
-| `DECODE_TP_SIZE` | `1` |
+| `DECODE_DP_SIZE` | `4` |
+| `DECODE_TP_SIZE` | `2` |
 | `NODE_ROLE` | `prefill` |
 | `METRICS_PORT` | `9100`，设为 `0` 关闭采集。 |
 | `METRICS_MAX_BYTES` | `240000`，单次响应正文的字节上限。若服务限额为 32 KB，填 `32000`。 |
@@ -155,22 +155,22 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8 \
 
 | 参数 | 值 | 作用 |
 | --- | --- | --- |
-| 并行度与引擎端口 | `DP2/TP1/PCP4`，`8001–8002` | 2 个预填充 rank 各使用 4 张 NPU，设备分别为 `0–3` 和 `4–7`。 |
+| 并行度与引擎端口 | `DP1/TP2/PCP4`，`8001` | 1 个预填充引擎使用全部 8 张 NPU（`0–7`）。 |
 | `VLLM_USE_V2_MODEL_RUNNER` | `1` | 使用 Model Runner V2。 |
 | `VLLM_ENGINE_READY_TIMEOUT_S` | `36000` 秒 | vLLM 引擎初始化超时。 |
 | `--max-model-len` | `1048576` | 输入和输出的总 token 上限。 |
-| `--max-num-batched-tokens` / `--max-num-seqs` | `4096` / `16` | 每个 DP rank 的批处理和调度上限。 |
+| `--max-num-batched-tokens` / `--max-num-seqs` | `8192` / `16` | 每个 DP rank 的批处理和调度上限。 |
 | `--quantization` / `--block-size` | `ascend` / `128` | 加载昇腾 W4A8 量化权重，配置 KV Cache 分块大小。 |
 | `--gpu-memory-utilization` / `--kv-cache-memory-bytes` | `0.97` / `4900000000` | 固定每设备的 KV Cache 预算约为 `4.56 GiB`。 |
 | `HCCL_OP_EXPANSION_MODE` | `AIV` | P、D 使用相同的 HCCL 展开模式。 |
 | `HCCL_BUFFSIZE` / `HCCL_CONNECT_TIMEOUT` | `1024` / `1200` 秒 | 设置通信缓冲区和建链超时。 |
 | `--enforce-eager` / `--swa-bounded-replay` / `--enable-prefix-caching` | 均开启 | 以 eager 模式预填充，使用 SWA bounded replay 和本地前缀缓存。 |
 | `--speculative-config` | `dspark`，`num_speculative_tokens=5` | 启用 DSpark。 |
-| Engram CPU 卸载 | `cpu_offload=true`、`dp_shared_memory=true` | 将 Engram 表卸载到主机内存，供同机 DP rank 共享。 |
+| Engram CPU 卸载 | `cpu_offload=true`、`dp_shared_memory=true` | 将 Engram 表卸载到主机内存，同机 DP 或 PCP rank 共享对应的 TP 分片。 |
 | `--additional-config` | `enable_fused_mc2=2`、`enable_flashcomm1=false`、`enable_shared_expert_dp=true` | 使用 A2 的 CANN MegaMoE。SWA bounded replay 要求关闭 FlashComm1。 |
 | `--kv-transfer-config` | `MooncakeConnectorV2`、`kv_producer`、基础端口 `30000`、`pull_transfer_mode=batch` | 生成 KV Cache 并供 D 端获取。启用池化时由 `MultiConnector` 组合 `MooncakeConnectorV2` 和 `AscendStoreConnector`。 |
 
-KV Cache 预算以每张卡的字节数计。固定预算后，`--gpu-memory-utilization` 仍参与其他显存预算。用 A2 的 P 端 `enable_fused_mc2=2` 和每 rank 4096 token 的批处理预算验收 1M 上下文。
+KV Cache 预算以每张卡的字节数计。固定预算后，`--gpu-memory-utilization` 仍参与其他显存预算。[社区 A2 1P1D 示例](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment) 在 1M 上下文下验证的 P 端预算为每个 DP rank 4096 token。本方案将预算提高到 8192，可能增加激活和工作区显存占用。上线前请在 TP2 下验证长请求的显存峰值和吞吐。
 
 ### 业务入口配置
 
@@ -182,7 +182,7 @@ KV Cache 预算以每张卡的字节数计。固定预算后，`--gpu-memory-uti
 | 容器端口 | `8000`（P 端代理的默认监听端口） |
 | 更多配置 > 部署超时时间 | `120` 分钟 |
 
-若在 P 容器设置了 `PROXY_PORT`，页面的「容器端口」填写相同的值。P 引擎用 `8001–8002`，D 引擎用 `8002–8009`，监控端口在第 4 节配置。部署超时覆盖资源调度、镜像拉取和模型冷启动。P 端后端探活的等待时间由 `HEALTH_CHECK_TIMEOUT_S` 单独控制。[ModelArts 部署管理配置](https://support.huaweicloud.com/inference-modelarts/inference2.0-modelarts-0086.html)
+若在 P 容器设置了 `PROXY_PORT`，页面的「容器端口」填写相同的值。P 引擎用 `8001`，D 引擎用 `8002–8005`，监控端口在第 4 节配置。部署超时覆盖资源调度、镜像拉取和模型冷启动。P 端后端探活的等待时间由 `HEALTH_CHECK_TIMEOUT_S` 单独控制。[ModelArts 部署管理配置](https://support.huaweicloud.com/inference-modelarts/inference2.0-modelarts-0086.html)
 
 ### 会话亲和
 
@@ -194,7 +194,7 @@ P 代理启动时启用 `--enable-prefill-affinity`。当可用后端列表稳�
 
     bash /sfs/scriptsv034/entrypoint.sh
 
-P 端等待 P `8001–8002` 和 D `8002–8009` 上全部 10 个引擎的 `/health` 返回 HTTP `200`，然后启动 `8000` 代理。
+P 端等待 P `8001` 和 D `8002–8005` 上全部 5 个引擎的 `/health` 返回 HTTP `200`，然后启动 `8000` 代理。
 
 ### 健康检查
 
@@ -202,9 +202,9 @@ P 端等待 P `8001–8002` 和 D `8002–8009` 上全部 10 个引擎的 `/heal
 
 | 探针 | 健康检查命令 | 通过条件 | 推荐配置（周期 / 延时 / 超时 / 最大失败次数） |
 | --- | --- | --- | --- |
-| 启动 | `bash /sfs/scriptsv034/check.sh startup` | 本容器 `8001–8002` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
-| 就绪 | `bash /sfs/scriptsv034/check.sh readiness` | 两个引擎的 `/health` 和本机代理的 `/healthcheck` 均返回 HTTP `200` | 10 秒 / 30 秒 / 5 秒 / 3 次 |
-| 存活 | `bash /sfs/scriptsv034/check.sh liveness` | 本容器 `8001–8002` 的 `/health` 均返回 HTTP `200` | 20 秒 / 30 秒 / 5 秒 / 5 次 |
+| 启动 | `bash /sfs/scriptsv034/check.sh startup` | 本容器 `8001` 的 `/health` 返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
+| 就绪 | `bash /sfs/scriptsv034/check.sh readiness` | P 引擎的 `/health` 和本机代理的 `/healthcheck` 均返回 HTTP `200` | 10 秒 / 30 秒 / 5 秒 / 3 次 |
+| 存活 | `bash /sfs/scriptsv034/check.sh liveness` | 本容器 `8001` 的 `/health` 返回 HTTP `200` | 20 秒 / 30 秒 / 5 秒 / 5 次 |
 
 代理检查使用 `PROXY_PORT`，默认访问 `http://127.0.0.1:8000/healthcheck`。入口在全部 P、D 引擎就绪后才启动代理，P 的就绪探针会等到代理实际返回 HTTP `200`。运行期间，D 端各引擎的健康状态由 D 端探针检查。P 就绪后，通过 ModelArts 服务入口验证跨节点推理链路。
 
@@ -216,11 +216,11 @@ P 端等待 P `8001–8002` 和 D `8002–8009` 上全部 10 个引擎的 `/heal
 
 | 变量名 | 值 |
 | --- | --- |
-| `PREFILL_DP_SIZE` | `2` |
-| `PREFILL_TP_SIZE` | `1` |
+| `PREFILL_DP_SIZE` | `1` |
+| `PREFILL_TP_SIZE` | `2` |
 | `PREFILL_PCP_SIZE` | `4` |
-| `DECODE_DP_SIZE` | `8` |
-| `DECODE_TP_SIZE` | `1` |
+| `DECODE_DP_SIZE` | `4` |
+| `DECODE_TP_SIZE` | `2` |
 | `NODE_ROLE` | `decode` |
 | `METRICS_PORT` | `9100`，设为 `0` 关闭采集。 |
 | `METRICS_MAX_BYTES` | `240000`，单次响应正文的字节上限。若服务限额为 32 KB，填 `32000`。 |
@@ -233,11 +233,11 @@ P、D 节点的五项并行度取值保持一致。D 引擎的 PCP 由入口脚�
 
 | 参数 | 值 | 作用 |
 | --- | --- | --- |
-| 并行度与引擎端口 | `DP8/TP1/PCP1`，`8002–8009` | 8 个解码 rank 各使用 1 张 NPU。 |
+| 并行度与引擎端口 | `DP4/TP2/PCP1`，`8002–8005` | 4 个解码引擎各使用 2 张 NPU，设备依次为 `0–1`、`2–3`、`4–5`、`6–7`。 |
 | `VLLM_USE_V2_MODEL_RUNNER` | `1` | 使用 Model Runner V2。 |
 | `VLLM_ENGINE_READY_TIMEOUT_S` | `36000` 秒 | vLLM 引擎初始化超时，包含图准备。 |
 | `--max-model-len` | `1048576` | 输入和输出的总 token 上限。 |
-| `--max-num-batched-tokens` / `--max-num-seqs` | `512` / `72` | 每个 DP rank 的批处理和调度上限。 |
+| `--max-num-batched-tokens` / `--max-num-seqs` | `1024` / `72` | 每个 DP rank 的批处理和调度上限。 |
 | `--quantization` / `--block-size` | `ascend` / `128` | 加载昇腾 W4A8 量化权重，配置 KV Cache 分块大小。 |
 | `--gpu-memory-utilization` / `--kv-cache-memory-bytes` | `0.97` / `4600000000` | 显式固定每设备的 KV Cache 预算为约 `4.28 GiB`。 |
 | `HCCL_OP_EXPANSION_MODE` | `AIV` | P、D 使用相同的 HCCL 展开模式。 |
@@ -245,7 +245,7 @@ P、D 节点的五项并行度取值保持一致。D 引擎的 PCP 由入口脚�
 | `--async-scheduling` / `--compilation-config` | 无池化时启用异步调度，`cudagraph_mode=FULL_DECODE_ONLY` | 对解码路径启用图执行。池化时使用 `--no-async-scheduling`，避免 A2 的 Memcache `MultiConnector` 在解码时卡住。 |
 | `--speculative-config` | `dspark`，`num_speculative_tokens=5`、`enforce_eager=true` | DSpark 草稿模型使用 eager 模式。 |
 | `--no-enable-prefix-caching` / `--no-swa-bounded-replay` | 均开启 | D 端关闭本地前缀缓存和 SWA bounded replay。 |
-| Engram CPU 卸载 | `cpu_offload=true`、`dp_shared_memory=true` | 将 Engram 表卸载到主机内存，供同机 DP rank 共享。 |
+| Engram CPU 卸载 | `cpu_offload=true`、`dp_shared_memory=true` | 将 Engram 表卸载到主机内存，同机 DP 或 PCP rank 共享对应的 TP 分片。 |
 | `--additional-config` | `enable_flashcomm1=false`、`multistream_overlap_shared_expert=true`、`recompute_scheduler_enable=true` | 设置专家通信和解码重计算调度。 |
 | `--kv-transfer-config` | `MooncakeConnectorV2`、`kv_consumer`、基础端口 `30100`、`pull_transfer_mode=batch` | 接收本次请求的预填充 KV Cache。启用池化时由 `MultiConnector` 加入 `AscendStoreConnector`，配置 `save_decode_cache=true`。 |
 
@@ -257,9 +257,9 @@ D 端显式使用 `AIV`，避免默认 `AI_CPU` 路径可能导致的 DP AllGath
 
     bash /sfs/scriptsv034/entrypoint.sh
 
-D 节点的入口脚本在后台启动 DP 启动器，由启动器拉起 8 个解码引擎。入口脚本等待启动器退出。引擎异常退出时，启动器停止同容器内的关联引擎进程，入口脚本传递启动器的退出状态。
+D 节点的入口脚本在后台启动 DP 启动器，由启动器拉起 4 个解码引擎。入口脚本等待启动器退出。引擎异常退出时，启动器停止同容器内的关联引擎进程，入口脚本传递启动器的退出状态。
 
-在 ModelArts 容器日志中确认两端 Rank Table 解析成功，P 端 2 个、D 端 8 个引擎启动，并显示使用 Model Runner V2。引擎和代理日志由容器标准输出和标准错误采集。Rank Table 解析默认等待 120 秒，P 入口等待后端健康默认 3600 秒，可分别通过 `RANK_TABLE_TIMEOUT_S` 和 `HEALTH_CHECK_TIMEOUT_S` 调整。
+在 ModelArts 容器日志中确认两端 Rank Table 解析成功，P 端 1 个、D 端 4 个引擎启动，并显示使用 Model Runner V2。引擎和代理日志由容器标准输出和标准错误采集。Rank Table 解析默认等待 120 秒，P 入口等待后端健康默认 3600 秒，可分别通过 `RANK_TABLE_TIMEOUT_S` 和 `HEALTH_CHECK_TIMEOUT_S` 调整。
 
 ### 健康检查
 
@@ -267,7 +267,7 @@ D 节点的入口脚本在后台启动 DP 启动器，由启动器拉起 8 个�
 
 | 探针 | 健康检查命令 | 通过条件 | 推荐配置（周期 / 延时 / 超时 / 最大失败次数） |
 | --- | --- | --- | --- |
-| 启动 | `bash /sfs/scriptsv034/check.sh startup` | 本容器 `8002–8009` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
+| 启动 | `bash /sfs/scriptsv034/check.sh startup` | 本容器 `8002–8005` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
 | 就绪 | `bash /sfs/scriptsv034/check.sh readiness` | 同上 | 10 秒 / 30 秒 / 5 秒 / 3 次 |
 | 存活 | `bash /sfs/scriptsv034/check.sh liveness` | 同上 | 20 秒 / 30 秒 / 5 秒 / 5 次 |
 
@@ -289,11 +289,11 @@ P、D 的 `entrypoint.sh` 各自在后台启动本机 DP 启动器后，随即�
 
 ```text
 ModelArts HTTP :9100/metrics
-  +-- P 容器 metrics_exporter.py --> 并发抓取本机 :8001–8002 的 /metrics
-  +-- D 容器 metrics_exporter.py --> 并发抓取本机 :8002–8009 的 /metrics
+  +-- P 容器 metrics_exporter.py --> 抓取本机 :8001 的 /metrics
+  +-- D 容器 metrics_exporter.py --> 并发抓取本机 :8002–8005 的 /metrics
 ```
 
-端口范围按本机起始端口和 DP 数量计算。上图是默认配置。D 端若使用 DP4，范围为 `8002–8005`。每次请求都并发抓取本机各引擎，返回本轮数据。单个引擎抓取失败时，对应的 `vllm_engine_scrape_up` 为 `0`，其他引擎照常返回。指标进程由入口脚本统一回收。
+端口范围按本机起始端口和 DP 数量计算。上图是默认配置。每次请求都并发抓取本机各引擎，返回本轮数据。单个引擎抓取失败时，对应的 `vllm_engine_scrape_up` 为 `0`，其他引擎照常返回。指标进程由入口脚本统一回收。
 
 脚本收集 `vllm:` 前缀下除 `_created` 外的业务指标，前缀转为 `vllm_`。各 Rank 的原始样本、直方图桶以及 `engine`、`model_name`、`position` 等原有标签均保留，另加 `node_role`、`dp_rank`。同一指标的 HELP 和 TYPE 各保留一份。需要查看总吞吐量时，在 AOM 中先对各条 Counter 计算速率再求和，例如 `sum(rate(vllm_generation_tokens_total{node_role="decode"}[5m]))`。同一实例接入多个服务时，查询需加服务过滤条件。
 
@@ -303,7 +303,7 @@ ModelArts HTTP :9100/metrics
 
 ### 不占用 9100 端口的单次检查
 
-在容器内使用新版脚本加 `--check`，可在切换前将脚本单独放在 `/tmp/metrics_exporter.py`。以下命令适用于 D 端 DP4。D 端 DP8 将 `--dp-size` 改为 `8`，P 端默认用 `--role prefill --start-port 8001 --dp-size 2`。
+在容器内使用新版脚本加 `--check`，可在切换前将脚本单独放在 `/tmp/metrics_exporter.py`。以下命令适用于 D 端 DP4。D 端 DP8 将 `--dp-size` 改为 `8`，P 端默认用 `--role prefill --start-port 8001 --dp-size 1`。
 
 ```bash
 python3 /tmp/metrics_exporter.py --check --role decode --start-port 8002 --dp-size 4 --max-bytes 240000
@@ -322,7 +322,7 @@ python3 /tmp/metrics_exporter.py --check --role decode --start-port 8002 --dp-si
 
 | 验收项 | 检查方式 |
 | --- | --- |
-| 冷启动和探针 | 确认两端满足 Engram 共享内存要求，并分别看到 2 个 P 和 8 个 D 引擎就绪。P 代理应在全部后端通过 `/health` 后就绪。 |
+| 冷启动和探针 | 确认两端满足 Engram 共享内存要求，并分别看到 1 个 P 和 4 个 D 引擎就绪。P 代理应在全部后端通过 `/health` 后就绪。 |
 | P→D 链路 | 从 ModelArts 入口调用 `POST /v1/chat/completions`，指定 `model=dsv41`。确认生成结果、P/D 两端日志和 KV 传输状态。 |
 | 长上下文 | 用 16K、128K 和接近 1M 的输入验证。输入 token 数加输出预算须在 `1048576` 以内。观察 TTFT、TPOT、P/D 显存和 D 端图回放。 |
 | 缓存回传 | 对同一会话重复同一长前缀，用请求 ID 核对 P 端 `prefill_cache` 日志。分别将非流式 JSON 和流式末尾 `usage` 帧的 `cached_tokens` 与对应请求日志核对。流式请求加 `"stream_options":{"include_usage":true}`。 |
