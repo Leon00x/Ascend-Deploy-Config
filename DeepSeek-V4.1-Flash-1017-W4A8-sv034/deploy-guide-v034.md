@@ -90,6 +90,7 @@ P、D 在「文件系统」中选择同一个 SFS，各配置一条挂载。
 | `DECODE_DP_SIZE` | `4` |
 | `DECODE_TP_SIZE` | `2` |
 | `NODE_ROLE` | `prefill` |
+| `ENABLE_PREFILL_AFFINITY` | 可选，默认 `0`。仅 P 端设置，填 `1` 开启会话亲和。 |
 | `ENABLE_MEMCACHE_POOL` | `0`（默认，关闭池化）。启用时 P、D 两个单元都填 `1`。 |
 
 ### 启动命令
@@ -122,7 +123,7 @@ P 端代理（`8000`）将请求交给本机 P 引擎（`8001`）预填充，再
 
 #### 会话亲和
 
-代理默认启用 `--enable-prefill-affinity`。当前只有 1 个 P 引擎，无需额外配置。多 P 引擎场景下，同一会话使用相同的 `X-Session-Id`，并确认 ModelArts 透传该请求头。D 端仍按负载分配。
+当前只有 1 个 P 引擎，保持默认即可。开启 `ENABLE_PREFILL_AFFINITY=1` 后，代理将同一会话路由到固定的可用 P 引擎。请保持同一会话的 `X-Session-Id` 不变，并确认 ModelArts 透传该请求头。D 端仍按负载分配。
 
 ### 健康检查
 

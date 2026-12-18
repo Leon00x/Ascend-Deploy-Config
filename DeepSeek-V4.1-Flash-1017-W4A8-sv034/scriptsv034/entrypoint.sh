@@ -79,6 +79,9 @@ fi
 TEMPLATE="${SCRIPT_DIR}/run_dp_template_${ROLE:0:1}.sh"
 [[ -r "$LAUNCHER" && -r "$TEMPLATE" ]] || fail "Missing launcher or engine template in ${SCRIPT_DIR}"
 if [[ "$ROLE" == prefill ]]; then
+    ENABLE_PREFILL_AFFINITY="${ENABLE_PREFILL_AFFINITY:-0}"
+    [[ "$ENABLE_PREFILL_AFFINITY" == 0 || "$ENABLE_PREFILL_AFFINITY" == 1 ]] ||
+        fail 'ENABLE_PREFILL_AFFINITY must be 0 or 1'
     [[ -r "$PROXY_SCRIPT" ]] || fail "Proxy script not found: $PROXY_SCRIPT"
     command -v curl >/dev/null || fail 'curl is required for prefill health checks'
 fi
@@ -349,11 +352,16 @@ while ((${#pending[@]})); do
 done
 
 check_prefill_children
-echo "[INFO] All backends are healthy. Starting proxy on port $PROXY_PORT with prefill affinity"
-python3 -u "$PROXY_SCRIPT" --host 0.0.0.0 --port "$PROXY_PORT" \
-    --prefiller-hosts "${prefill_hosts[@]}" --decoder-hosts "${decode_hosts[@]}" \
-    --prefiller-ports "${prefill_ports[@]}" --decoder-ports "${decode_ports[@]}" \
-    --enable-prefill-affinity &
+proxy_args=(
+    --host 0.0.0.0 --port "$PROXY_PORT"
+    --prefiller-hosts "${prefill_hosts[@]}" --decoder-hosts "${decode_hosts[@]}"
+    --prefiller-ports "${prefill_ports[@]}" --decoder-ports "${decode_ports[@]}"
+)
+if [[ "$ENABLE_PREFILL_AFFINITY" == 1 ]]; then
+    proxy_args+=(--enable-prefill-affinity)
+fi
+echo "[INFO] All backends are healthy. Starting proxy on port $PROXY_PORT prefill_affinity=$ENABLE_PREFILL_AFFINITY"
+python3 -u "$PROXY_SCRIPT" "${proxy_args[@]}" &
 PROXY_PID=$!
 
 while :; do
