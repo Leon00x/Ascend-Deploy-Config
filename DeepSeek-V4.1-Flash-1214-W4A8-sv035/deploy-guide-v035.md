@@ -28,7 +28,7 @@ ModelArts 将请求转发到 P 端代理 `2999`。代理先调用 P 引擎，再
 docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 ```
 
-P、D 使用同一份镜像。两端执行 `npu-smi info` 和 `python3 -m pip show vllm vllm-ascend mooncake-transfer-engine-npu`，核对 8 张 NPU 及组件版本。
+P、D 使用同一份镜像。两端执行 `npu-smi info` 和 `python3 -m pip show vllm vllm-ascend mooncake-transfer-engine-npu`，核对 8 张 NPU 及组件版本。该镜像搭配 1214 权重和 0.35rc 代理仍待 ModelArts 实机验证。切换流量前，按第 5 节确认权重加载成功、10 个引擎就绪，且经代理的流式和非流式请求均成功。
 
 按官方 A2 说明，两端使用宿主机 IPC 或提供至少 320 GiB 的 `/dev/shm`。在容器内用 `df -h /dev/shm` 核对容量。
 
@@ -221,7 +221,7 @@ curl -fsS --noproxy '*' http://127.0.0.1:9100/metrics | grep -E '^vllm_(engine_s
 ## 6. sv035 部署说明
 
 - **启动参数**　沿用官方 A2 1P1D 的并行度和 token 预算。脚本只拦截由部署管理的并行度、Rank、DP 通信地址和端口参数，其余透传给 vLLM。
-- **权重加载**　若 SFS 读取超过默认 30 分钟，按实际最长加载时间调大 P、D 的 `--cpu-distributed-timeout-seconds`，同步检查探针和平台超时。
+- **权重加载**　若 SFS 加载较慢导致 CPU 通信组超时，可在 P、D 启动命令中追加 `--cpu-distributed-timeout-seconds` 和秒数，取值应覆盖最长加载时间。Gloo 默认超时为 1800 秒，另需核对探针和平台超时。[vLLM 0.34 参数说明](https://docs.vllm.ai/en/v0.34.0/cli/serve/#-cpu-distributed-timeout-seconds)
 - **ModelArts**　旧版使用 TP1 时曾在 Engram 加载阶段报 `aclrtHostRegisterV2 rc=207001`。本版按社区 TP1 配置验证，遇到同类问题先保留日志，再评估 TP2。
 - **KV 池化**　默认关闭。启用时 P 启动 MetaService，使用官方纯 DRAM 配置。教程省略 D 的异步调度开关，脚本显式传 `--no-async-scheduling` 避免自动开启。
 - **代理与监控**　P 额外开启 `--enable-log-requests` 和 `--enable-prompt-tokens-details`。使用 [0.35rc 代理](https://github.com/vllm-project/vllm-ascend/blob/33b9d64d6de92cfddbadf891655dd5954d2cff11/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py)，默认 4 个 worker。保留按请求 ID 的缓存日志和按 rank 的实时指标采集。

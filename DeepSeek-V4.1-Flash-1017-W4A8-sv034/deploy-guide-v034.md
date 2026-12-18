@@ -4,6 +4,8 @@
 
 ## 0. 部署架构
 
+**sv034 在 ModelArts 上采用 TP2。** 官方 A2 示例使用 P 端 DP2/TP1/PCP4、D 端 DP8/TP1。本方案调整了并行度、P 端 token 预算和端口，部署时按下表配置。调整原因与验证范围见第 6 节。
+
 | 节点 | 并行配置 | 引擎端口 | 每个 rank 每轮 token 预算 | 每个 rank 最大序列数 |
 | --- | --- | --- | --- | --- |
 | P | DP1 / TP2 / PCP4 | `8001` | `8192` | `16` |
@@ -41,6 +43,18 @@ docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 ### 网络
 
 确认 ModelArts 注入的 Rank Table 中有两个不同的节点 IP，P、D 内网互通。P 需能访问 D 的 `8002–8005`。预留 D 端 DP RPC 端口 `29500`，并放通 [Mooncake](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/features/pd_disaggregation_mooncake_multi_node.html) 的基础端口（P `30000`、D `30100`）及派生端口。
+
+下表为 sv034 的端口规划。沿用默认值时可省略这些环境变量。改端口时请同步更新网络放通规则，并在下文验收命令中替换相应端口。
+
+| 环境变量 | 默认值 | 在 ModelArts 中设置 |
+| --- | --- | --- |
+| `PREFILL_PORT` | `8001` | P、D 两端填写相同的 P 引擎起始端口 |
+| `DECODE_PORT` | `8002` | P、D 两端填写相同的 D 引擎起始端口。DP4 连用 4 个端口 |
+| `PROXY_PORT` | `8000` | P 端设置，同步修改业务入口的容器端口 |
+| `DP_RPC_PORT` | `29500` | D 端用于 DP 通信。P 端在 DP 大于 1 时使用 |
+| `METRICS_PORT` | `9100` | 两端设置，同步修改自定义监控采集端口 |
+
+探针和指标采集脚本会按环境变量计算引擎端口，P 端就绪探针还会读取 `PROXY_PORT`。
 
 ### Memcache 池化（可选）
 
@@ -219,7 +233,8 @@ curl -fsS --noproxy '*' http://127.0.0.1:9100/metrics | grep -E '^vllm_(engine_s
 
 当前 ModelArts 环境中，D 端以 TP1 加载 Engram 表时曾出现共享内存注册失败（`aclrtHostRegisterV2 rc=207001`）。现网暂用 TP2 启动，根因仍待确认。
 
-- **并行配置**　P 从 DP2/TP1/PCP4 改为 DP1/TP2/PCP4，每个 rank 的 token 预算从 4096 提至 8192。D 从 DP8/TP1 改为 DP4/TP2，预算保持 512。
+- **Token 预算**　P 从两个 rank 减到一个，为维持每轮整机预算，将 `--max-num-batched-tokens` 从 4096 调至 8192。官方 A2 的 1M 上下文配置验证了每 rank 4096。8192 会增加激活值和工作区的显存压力，需在目标环境压测。D 每 rank 保持 512。
+- **MegaMoE**　P 端模板在 `--additional-config` 中设置 `"enable_fused_mc2": 2`，启用 CANN MegaMoE。官方 A2 示例沿用默认值 `0`。[官方 A2 参数说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5225-key-parameter-descriptions)
 - **启动参数**　P、D 仅拦截部署脚本管理的并行度、Rank、DP 通信地址和端口参数，其余参数透传给 vLLM。
 - **KV 池化**　默认关闭。启用后 P 自动启动 MetaService，D 关闭异步调度。
-- **日志与监控**　代理按请求 ID 记录 P 端缓存命中数，并回填到流式和非流式响应。两端按 rank 实时汇聚指标。
+- **日志与监控**　P 端额外开启 `--enable-log-requests` 和 `--enable-prompt-tokens-details`。代理按请求 ID 记录缓存命中数，并回填到流式和非流式响应。两端按 rank 实时汇聚指标。

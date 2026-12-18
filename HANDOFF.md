@@ -8,17 +8,15 @@
 
 | 范围 | 交接时的状态 | 接手动作 |
 | --- | --- | --- |
-| Git 基线 | 本地 HEAD 和本地跟踪引用 `origin/main` 均为 [ba4f039](https://github.com/Leon00x/Ascend-Deploy-Config/commit/ba4f039d00a6e55009bb830d9922d6c61bf269a5)，该提交完成 sv034 参数透传 | 先运行下方命令核对当前工作树 |
-| [sv034 指南](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/deploy-guide-v034.md) · [脚本](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/scriptsv034/) | `deploy-guide-v034.md` 和 `scriptsv034/entrypoint.sh` 有未暂存修改，将固定开启的会话亲和改成可选环境变量，默认关闭 | 保留两处改动一起验收，记录实机使用的脚本版本 |
-| [sv035 指南](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/deploy-guide-v035.md) · [脚本](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/scriptsv035/) | 整个目录共 15 个文件尚未跟踪，包含指南、脚本、许可证和测试，已包含相同的亲和开关 | 单独维护和验证，避免清理未跟踪文件时丢失 |
+| Git 基线 | [74a7d7e](https://github.com/Leon00x/Ascend-Deploy-Config/commit/74a7d7e8897345fc79254d5f591dd5060870e59a) 已推送到 `main`，包含两版亲和开关、sv035 完整目录和交接文档 | 运行下方命令核对本地工作树与基线的差异 |
+| [sv034 指南](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/deploy-guide-v034.md) · [脚本](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/scriptsv034/) | 1017 权重，TP2，会话亲和默认关闭 | 优先验收，记录实际部署的脚本版本 |
+| [sv035 指南](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/deploy-guide-v035.md) · [脚本](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/scriptsv035/) | 1214 权重，TP1，会话亲和默认关闭 | 单独验证镜像、权重加载和新版代理 |
 
 ```bash
 git status --short --branch --untracked-files=all
 git log -1 --oneline
-git diff -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/
+git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-1214-W4A8-sv035/
 ```
-
-仅检出上述提交会缺少 sv034 的亲和开关改动和整个 sv035 目录。普通 `git diff` 也不会展示未跟踪文件。以上是交接时的本地快照，未重新查询远端或核对线上运行版本。
 
 ## 2. 两版默认配置
 
@@ -54,18 +52,20 @@ git diff -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/
 1. 两端挂载同一份 SFS 权重和对应版本的完整脚本目录。`entrypoint.sh` 调用 `get_ip.py` 解析 ModelArts Rank Table，`launch_online_dp.py` 按 rank 分配设备和端口，通过 `run_dp_template_p.sh` 或 `run_dp_template_d.sh` 启动 vLLM。
 2. 默认 `ENABLE_MEMCACHE_POOL=0`，P、D 并行启动，仍通过 `MooncakeConnectorV2` 直传 KV Cache。启用池化时两端都设为 `1`。P 先启动 MetaService 和 P 引擎，D 等待就绪后启动，默认关闭异步调度。纯 DRAM 方案每台预留约 200 GB，先核对对应指南的依赖、RDMA 和端口要求。
 3. P 确认全部引擎 `/health` 返回 200 后才启动代理 `load_balance_proxy_server_example.py`。`check.sh` 执行启动、就绪、存活探针，P 就绪探针还检查代理 `/healthcheck`。
-4. `prefill_cache_log.py` 异步输出缓存日志。用 `X-Request-Id` 在 P 容器或 LTS 查 `event=prefill_cache` 和 `request_id=<请求 ID>`。日志中的 `cached_tokens=0` 表示零命中，`missing` 表示 P 未给出有效值，后者也可能在响应中回填为 0。池化命中另看 P 端 `:18000/metrics` 的 `memcache_get_hits_dram_total`。
+4. `prefill_cache_log.py` 异步输出缓存日志。用 `X-Request-Id` 在 P 容器或 LTS 查 `event=prefill_cache` 和 `request_id=<请求 ID>`。日志中的 `cached_tokens=0` 表示零命中，`missing` 表示 P 未给出有效值，后者也可能在响应中回填为 0。池化命中看 P 端的 `memcache_get_hits_dram_total`。sv034 使用 `:18000/metrics`，sv035 默认使用 `:8000/metrics`，可用 `MEMCACHE_METRICS_PORT` 调整 sv035 的端口。
 5. `metrics_exporter.py` 在每次请求 `:9100/metrics` 时实时抓取本机各引擎，保留直方图和原标签，增加 `node_role`、`dp_rank`，各 rank 不求和。`vllm:` 改为 `vllm_`，过滤 `_created`。默认 `METRICS_MAX_BYTES=240000`，超限先移除 HELP，再整组裁剪。若目标平台仍限 32 KB，可改为 `32000` 并检查指标缺失情况。
 
 ## 5. 验证记录与下一步
 
-**历史记录。** 上一轮报告 sv034 的 25 项和 sv035 的 26 项单元测试通过，并模拟验证了池化开关、代理、探针、指标、流式与非流式请求，以及亲和变量未设置、0、1 三种情况。本次整理核对了脚本、指南和测试数量，没有重跑测试或连接 NPU。真实权重加载、RDMA 和性能仍需实机验收。
+2026-12-18 在 Python 3.12 隔离环境复测 `74a7d7e`，sv034 通过 25 项，sv035 通过 26 项。此前的模拟联调覆盖池化开关、代理、探针、指标、流式与非流式请求，以及亲和变量未设置、0、1 三种情况。真实权重加载、RDMA 和性能仍需实机验收。
 
-在已安装测试依赖的环境中，从仓库根目录分别运行两套测试。
+从仓库根目录用 `uv` 创建临时隔离环境并运行测试。已有 Python 3.12 虚拟环境时，也可安装下列五个依赖后，在各版本目录运行 `python -B -m unittest discover -s tests`。
 
 ```bash
-(cd DeepSeek-V4.1-Flash-1017-W4A8-sv034 && python3 -B -m unittest discover -s tests -v)
-(cd DeepSeek-V4.1-Flash-1214-W4A8-sv035 && python3 -B -m unittest discover -s tests -v)
+uv run --directory DeepSeek-V4.1-Flash-1017-W4A8-sv034 --isolated --no-project --python 3.12 \
+  --with prometheus-client,httpx,regex,fastapi,uvicorn python -B -m unittest discover -s tests
+uv run --directory DeepSeek-V4.1-Flash-1214-W4A8-sv035 --isolated --no-project --python 3.12 \
+  --with prometheus-client,httpx,regex,fastapi,uvicorn python -B -m unittest discover -s tests
 ```
 
 ### 先验收 sv034
