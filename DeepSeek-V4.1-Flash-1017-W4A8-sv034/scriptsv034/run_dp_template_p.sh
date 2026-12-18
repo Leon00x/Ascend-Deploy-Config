@@ -24,38 +24,57 @@ if [[ -z "$kv_transfer_config" ]]; then
 fi
 
 # The first eight arguments belong to launch_online_dp.py.
-exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/vllm_args.py" serve /sfs/model/weight \
-    --host 0.0.0.0 \
-    --port "$2" \
-    "${parallel_args[@]}" \
-    --enable-expert-parallel \
-    --seed 1024 \
-    --served-model-name dsv41 \
-    --max-model-len 1048576 \
-    --max-num-batched-tokens 8192 \
-    --max-num-seqs 16 \
-    --speculative-config '{"num_speculative_tokens":5,"method":"dspark"}' \
-    --trust-remote-code \
-    --block-size 128 \
-    --tokenizer-mode deepseek_v41 \
-    --reasoning-parser deepseek_v41 \
-    --tool-call-parser deepseek_v41 \
-    --enable-auto-tool-choice \
-    --safetensors-load-strategy lazy \
-    --gpu-memory-utilization 0.97 \
-    --kv-cache-memory-bytes 4900000000 \
-    --quantization ascend \
-    --enforce-eager \
-    --swa-bounded-replay \
-    --enable-prefix-caching \
-    --enable-log-requests \
-    --enable-prompt-tokens-details \
-    --engram-config '{"cpu_offload":true,"dp_shared_memory":true}' \
+defaults=(
+    --host 0.0.0.0
+    --port "$2"
+    "${parallel_args[@]}"
+    --enable-expert-parallel
+    --seed 1024
+    --served-model-name dsv41
+    --max-model-len 1048576
+    --max-num-batched-tokens 8192
+    --max-num-seqs 16
+    --speculative-config '{"num_speculative_tokens":5,"method":"dspark"}'
+    --trust-remote-code
+    --block-size 128
+    --tokenizer-mode deepseek_v41
+    --reasoning-parser deepseek_v41
+    --tool-call-parser deepseek_v41
+    --enable-auto-tool-choice
+    --safetensors-load-strategy lazy
+    --gpu-memory-utilization 0.97
+    --kv-cache-memory-bytes 4900000000
+    --quantization ascend
+    --enforce-eager
+    --swa-bounded-replay
+    --enable-prefix-caching
+    --enable-log-requests
+    --enable-prompt-tokens-details
+    --engram-config '{"cpu_offload":true,"dp_shared_memory":true}'
     --additional-config '{
         "enable_cpu_binding":true,
         "enable_fused_mc2":2,
         "enable_flashcomm1":false,
         "enable_shared_expert_dp":true
-    }' \
-    --kv-transfer-config "$kv_transfer_config" \
-    -- "${@:9}"
+    }'
+    --kv-transfer-config "$kv_transfer_config"
+)
+shift 8
+
+# Drop matching defaults only. Preserve the original argv, including repeated options.
+for arg in "$@"; do
+    [[ "$arg" == --* ]] || continue
+    key="${arg%%=*}"
+    key="${key//_/-}"
+    key="${key/#--disable-/--enable-}"
+    key="${key/#--no-/--}"
+    for i in "${!defaults[@]}"; do
+        [[ "${defaults[i]:-}" == "$key" || "${defaults[i]:-}" == "--no-${key#--}" ]] || continue
+        unset 'defaults[i]'
+        if [[ -n "${defaults[i+1]:-}" && "${defaults[i+1]:-}" != --* ]]; then
+            unset 'defaults[i+1]'
+        fi
+        break
+    done
+done
+exec vllm serve /sfs/model/weight "${defaults[@]}" "$@"

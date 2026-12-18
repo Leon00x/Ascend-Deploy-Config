@@ -27,33 +27,33 @@ if [[ -z "$kv_transfer_config" ]]; then
 fi
 
 # The first eight arguments belong to launch_online_dp.py.
-exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/vllm_args.py" serve /sfs/model/weight \
-    --host 0.0.0.0 \
-    --port "$2" \
-    "${parallel_args[@]}" \
-    --enable-expert-parallel \
-    --seed 1024 \
-    --served-model-name dsv41 \
-    --max-model-len 1048576 \
-    --max-num-batched-tokens 512 \
-    --max-num-seqs 72 \
-    "$scheduling_arg" \
-    --block-size 128 \
-    --no-enable-prefix-caching \
-    --no-swa-bounded-replay \
-    --trust-remote-code \
-    --tokenizer-mode deepseek_v41 \
-    --reasoning-parser deepseek_v41 \
-    --tool-call-parser deepseek_v41 \
-    --enable-auto-tool-choice \
-    --safetensors-load-strategy lazy \
-    --gpu-memory-utilization 0.97 \
-    --kv-cache-memory-bytes 4600000000 \
-    --quantization ascend \
-    --speculative-config '{"num_speculative_tokens":5,"method":"dspark","enforce_eager":true}' \
-    --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}' \
-    --kv-transfer-config "$kv_transfer_config" \
-    --engram-config '{"cpu_offload":true,"dp_shared_memory":true}' \
+defaults=(
+    --host 0.0.0.0
+    --port "$2"
+    "${parallel_args[@]}"
+    --enable-expert-parallel
+    --seed 1024
+    --served-model-name dsv41
+    --max-model-len 1048576
+    --max-num-batched-tokens 512
+    --max-num-seqs 72
+    "$scheduling_arg"
+    --block-size 128
+    --no-enable-prefix-caching
+    --no-swa-bounded-replay
+    --trust-remote-code
+    --tokenizer-mode deepseek_v41
+    --reasoning-parser deepseek_v41
+    --tool-call-parser deepseek_v41
+    --enable-auto-tool-choice
+    --safetensors-load-strategy lazy
+    --gpu-memory-utilization 0.97
+    --kv-cache-memory-bytes 4600000000
+    --quantization ascend
+    --speculative-config '{"num_speculative_tokens":5,"method":"dspark","enforce_eager":true}'
+    --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+    --kv-transfer-config "$kv_transfer_config"
+    --engram-config '{"cpu_offload":true,"dp_shared_memory":true}'
     --additional-config '{
         "ascend_compilation_config":{
             "enable_npugraph_ex":true,
@@ -63,5 +63,24 @@ exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/vllm_args.py" serve /sfs/model/w
         "enable_flashcomm1":false,
         "multistream_overlap_shared_expert":true,
         "recompute_scheduler_enable":true
-    }' \
-    -- "${@:9}"
+    }'
+)
+shift 8
+
+# Drop matching defaults only. Preserve the original argv, including repeated options.
+for arg in "$@"; do
+    [[ "$arg" == --* ]] || continue
+    key="${arg%%=*}"
+    key="${key//_/-}"
+    key="${key/#--disable-/--enable-}"
+    key="${key/#--no-/--}"
+    for i in "${!defaults[@]}"; do
+        [[ "${defaults[i]:-}" == "$key" || "${defaults[i]:-}" == "--no-${key#--}" ]] || continue
+        unset 'defaults[i]'
+        if [[ -n "${defaults[i+1]:-}" && "${defaults[i+1]:-}" != --* ]]; then
+            unset 'defaults[i+1]'
+        fi
+        break
+    done
+done
+exec vllm serve /sfs/model/weight "${defaults[@]}" "$@"

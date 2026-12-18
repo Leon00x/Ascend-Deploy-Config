@@ -15,7 +15,7 @@ ModelArts 将请求转发到 P 端代理 `8000`。代理先调用 P 引擎，再
 
 1. P、D 分别执行 `entrypoint.sh`，由 `get_ip.py` 从 Rank Table 解析两端 IP。
 2. 默认两端并行启动。启用池化后，P 先启动 MetaService，再启动 P 引擎。D 等两者就绪后才启动引擎。
-3. 启动引擎时，`launch_online_dp.py` 按 rank 调用 `run_dp_template_p.sh` 或 `run_dp_template_d.sh`，由 `vllm_args.py` 应用启动参数并执行 `vllm serve`。
+3. 启动引擎时，`launch_online_dp.py` 按 rank 调用 `run_dp_template_p.sh` 或 `run_dp_template_d.sh`，模板直接执行 `vllm serve`。
 4. P 确认全部 5 个引擎的 `/health` 返回 HTTP 200 后，启动代理 `load_balance_proxy_server_example.py`。
 
 ## 1. 环境准备
@@ -48,6 +48,7 @@ docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 
 - **依赖**　P、D 镜像均需安装 `memfabric-hybrid` 和 `memcache-hybrid`（均 ≥ 1.3.0），并支持 RDMA。
 - **资源**　每个 worker 默认使用 25 GB DRAM，每台预留约 200 GB。D 需能访问 P 的 `5000`、`6000` 和 `8001`。
+- **启动参数**　池化时保留脚本生成的 `--kv-transfer-config` 和 D 端的 `--no-async-scheduling`。手动覆盖可能导致池化失效或 D 端卡住。
 - **验收**　查看 P 日志中的 `Memcache MetaService ready` 和 D 日志中的 `Starting pooled decode engines`。在 P 的 `:18000/metrics` 查看 `memcache_get_hits_dram_total`。仅命中 P 本地缓存时该计数不会增加。[社区验收说明](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5334-startup-and-verification)
 
 ### 权重下载
@@ -65,7 +66,7 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8 \
 
 ### 文件挂载
 
-将本地 `scriptsv034/` **整个目录**上传到 SFS 的 `/deepseek-v4.1-flash-1017-w4a8/` 下，包含 `vllm_args.py` 和 `prefill_cache_log.py`。升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。
+将本地 `scriptsv034/` **整个目录**上传到 SFS 的 `/deepseek-v4.1-flash-1017-w4a8/` 下。升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。
 
 P、D 在「文件系统」中选择同一个 SFS，各配置一条挂载。
 
@@ -99,9 +100,9 @@ P、D 在「文件系统」中选择同一个 SFS，各配置一条挂载。
 bash /sfs/scriptsv034/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 8192 --max-num-seqs 16 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4900000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5}'
 ```
 
-P、D 均优先使用命令行参数，未填写的参数沿用脚本默认值。**JSON 参数整项替换**。例如，调整 D 端 DSpark 步长时，保留示例中的 `"method":"dspark"` 和 `"enforce_eager":true`，只修改 `num_speculative_tokens`。
+P、D 的 vLLM 参数可直接追加到启动命令，未指定的沿用模板默认值。JSON 参数请传完整对象。TP、DP、PCP 在环境变量中设置，PP 固定为 1。Rank、DP 通信地址和端口由脚本分配。
 
-示例已用 `--kv-cache-memory-bytes` 固定 KV 缓存大小，单独调整 `--gpu-memory-utilization` 不会改变该值。可在容器日志中搜索 `[CONFIG]` 核对。
+示例已用 `--kv-cache-memory-bytes` 固定 KV 缓存大小，单独调整 `--gpu-memory-utilization` 不会改变该值。
 
 ### 业务入口配置
 
@@ -218,6 +219,6 @@ curl -fsS --noproxy '*' http://127.0.0.1:9100/metrics | grep -E '^vllm_(engine_s
 当前 ModelArts 环境中，D 端以 TP1 加载 Engram 表时曾出现共享内存注册失败（`aclrtHostRegisterV2 rc=207001`）。现网暂用 TP2 启动，根因仍待确认。
 
 - **并行配置**　P 从 DP2/TP1/PCP4 改为 DP1/TP2/PCP4，每个 rank 的 token 预算从 4096 提至 8192。D 从 DP8/TP1 改为 DP4/TP2，预算保持 512。
-- **启动参数**　P、D 支持在 ModelArts 启动命令中覆盖常用 vLLM 参数。
+- **启动参数**　P、D 仅拦截部署脚本管理的并行度、Rank、DP 通信地址和端口参数，其余参数透传给 vLLM。
 - **KV 池化**　默认关闭。启用后 P 自动启动 MetaService，D 关闭异步调度。
 - **日志与监控**　代理按请求 ID 记录 P 端缓存命中数，并回填到流式和非流式响应。两端按 rank 实时汇聚指标。

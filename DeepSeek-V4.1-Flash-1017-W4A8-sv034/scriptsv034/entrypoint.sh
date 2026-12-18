@@ -13,10 +13,26 @@ if [[ "${1:-}" == prefill || "${1:-}" == decode ]]; then
     ROLE="$1"
     shift
 fi
+# Only deployment-owned options are reserved. Leave vLLM values untouched.
 for arg in "$@"; do
-    if [[ "$arg" == --help || "$arg" == -h ]]; then
-        exec python3 "$SCRIPT_DIR/vllm_args.py" --help
-    fi
+    flag="${arg%%=*}"
+    case "${flag//_/-}" in
+        -h|--help)
+            echo 'Usage: bash entrypoint.sh [prefill|decode] [vLLM options]'
+            echo 'Set TP/DP/PCP in ModelArts. The launcher assigns ranks and ports.'
+            echo 'Run vllm serve --help for engine options.'
+            exit 0 ;;
+        --tensor-parallel-size|-tp) setting='PREFILL_TP_SIZE / DECODE_TP_SIZE' ;;
+        --data-parallel-size|-dp) setting='PREFILL_DP_SIZE / DECODE_DP_SIZE' ;;
+        --prefill-context-parallel-size|-pcp) setting=PREFILL_PCP_SIZE ;;
+        --pipeline-parallel-size|-pp) setting='fixed PP=1' ;;
+        --data-parallel-rank|-dpn) setting='launcher-assigned rank' ;;
+        --data-parallel-address|-dpa) setting='node IP' ;;
+        --data-parallel-rpc-port|-dpp) setting=DP_RPC_PORT ;;
+        --port) setting='PREFILL_PORT / DECODE_PORT' ;;
+        *) continue ;;
+    esac
+    fail "$flag is managed by the deployment ($setting). Remove it from the vLLM arguments."
 done
 [[ "$ROLE" == prefill || "$ROLE" == decode ]] ||
     fail 'Usage: bash entrypoint.sh [prefill|decode] [vLLM options] (or set NODE_ROLE)'
@@ -37,11 +53,6 @@ LAUNCHER="${SCRIPT_DIR}/launch_online_dp.py"
 
 [[ "$ENABLE_MEMCACHE_POOL" == 0 || "$ENABLE_MEMCACHE_POOL" == 1 ]] ||
     fail 'ENABLE_MEMCACHE_POOL must be 0 or 1'
-# Reject invalid tuning options before waiting for the rank table or Memcache.
-[[ -r "$SCRIPT_DIR/vllm_args.py" ]] || fail "Missing $SCRIPT_DIR/vllm_args.py"
-if (( $# )); then
-    python3 "$SCRIPT_DIR/vllm_args.py" "$ROLE" "$ENABLE_MEMCACHE_POOL" "$@"
-fi
 for name in PREFILL_PORT DECODE_PORT PROXY_PORT DP_RPC_PORT HEALTH_CHECK_TIMEOUT_S HEALTH_CHECK_INTERVAL_S; do
     [[ "${!name}" =~ ^[1-9][0-9]{0,8}$ ]] || fail "$name must be a positive decimal integer"
 done
