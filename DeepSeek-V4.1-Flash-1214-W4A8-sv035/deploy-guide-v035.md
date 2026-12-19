@@ -36,15 +36,6 @@ P、D 使用同一份镜像。两端执行 `npu-smi info` 和 `python3 -m pip sh
 
 确认 ModelArts 注入的 Rank Table 中有两个不同的节点 IP，P、D 内网互通。P 需能访问 D 的 `7100–7107`。两端分别预留 DP RPC 端口 `12321`，并放通 [Mooncake](https://docs.vllm.ai/projects/ascend/en/v0.35.0rc/tutorials/features/pd_disaggregation_mooncake_multi_node.html) 的基础端口（P `30000`、D `30100`）及派生端口。
 
-P、D 使用不同的节点 IP，起始端口可以相同。默认无需填写以下变量。改端口时，在 ModelArts 环境变量中设置，并同步更新网络放通规则。
-
-| 环境变量 | 默认值 | 设置位置 |
-| --- | --- | --- |
-| `PREFILL_PORT` / `DECODE_PORT` | 均为 `7100` | P、D 两端填写同一套起始端口，探针和采集脚本自动跟随 |
-| `DP_RPC_PORT` | `12321` | P、D 各自的 DP 通信端口 |
-| `PROXY_PORT` | `2999` | P 端，另需修改 ModelArts 业务入口的容器端口 |
-| `METRICS_PORT` | `9100` | 两端，另需修改 ModelArts 自定义指标采集端口 |
-
 ### Memcache 池化（可选）
 
 默认关闭。如需启用，在第 2、3 节将 P、D 的 `ENABLE_MEMCACHE_POOL` 都设为 `1`。
@@ -52,7 +43,7 @@ P、D 使用不同的节点 IP，起始端口可以相同。默认无需填写�
 - **依赖**　P、D 镜像均需安装 `memfabric-hybrid` 和 `memcache-hybrid`（发布分支使用 1.3.1），并支持 RDMA。
 - **资源**　每个 worker 默认使用 25 GB DRAM，每台预留约 200 GB。D 需能访问 P 的 MetaService 端口 `5000` 和 `6000`。
 - **启动参数**　池化时保留脚本生成的 `--kv-transfer-config` 和 D 端的 `--no-async-scheduling`。手动覆盖可能导致池化失效或 D 端卡住。
-- **验收**　查看 P 日志中的 `Memcache MetaService ready` 和 D 日志中的 `Starting pooled decode engines`。在 P 的 `:8000/metrics` 查看 `memcache_get_hits_dram_total`。若代理改用 `8000`，请在 P 端将 `MEMCACHE_METRICS_PORT` 改为其他空闲端口（如 `18000`）。仅命中 P 本地缓存时该计数不会增加。[社区验收说明](https://docs.vllm.ai/projects/ascend/en/v0.35.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5334-startup-and-verification)
+- **验收**　查看 P 日志中的 `Memcache MetaService ready` 和 D 日志中的 `Starting pooled decode engines`。在 P 的 `:8000/metrics` 查看 `memcache_get_hits_dram_total`。仅命中 P 本地缓存时该计数不会增加。[社区验收说明](https://docs.vllm.ai/projects/ascend/en/v0.35.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5334-startup-and-verification)
 
 ### 权重下载
 
