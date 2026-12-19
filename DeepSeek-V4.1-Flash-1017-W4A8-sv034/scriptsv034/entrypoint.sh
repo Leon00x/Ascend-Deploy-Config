@@ -264,36 +264,19 @@ EOF
     echo "[INFO] Memcache MetaService ready pid=$META_PID host=$PREFILL_IP"
 }
 
-wait_for_pooled_prefill() {
-    local deadline port url status
-    echo "[INFO] Waiting for Memcache MetaService host=$PREFILL_IP meta_port=5000 config_port=6000"
-    wait_for_meta 5000 6000
-    echo "[INFO] Memcache MetaService reachable from Decode host=$PREFILL_IP"
-    echo "[INFO] Waiting for pooled Prefill engines host=$PREFILL_IP ports=$PREFILL_PORT-$PREFILL_LAST_PORT"
-    deadline=$((SECONDS + HEALTH_CHECK_TIMEOUT_S))
-    for ((port=PREFILL_PORT; port<=PREFILL_LAST_PORT; port++)); do
-        url="http://$PREFILL_IP:$port/health"
-        while :; do
-            (( SECONDS < deadline )) || fail "Memcache Decode startup timed out waiting for Prefill $url"
-            status="$(http_status "$url" 1)"
-            [[ "$status" == 200 ]] && break
-            sleep 1
-        done
-    done
-    meta_ports_listening 5000 6000 || fail "Memcache MetaService became unreachable before Decode startup host=$PREFILL_IP"
-}
-
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 unset MEMCACHE_KV_TRANSFER_CONFIG
 if [[ "$ENABLE_MEMCACHE_POOL" == 1 ]]; then
-    command -v curl >/dev/null || fail 'curl is required for Memcache startup health checks'
     prepare_memcache
     if [[ "$ROLE" == prefill ]]; then
         start_meta
     else
-        wait_for_pooled_prefill
+        # Decode can load alongside Prefill. Only the proxy waits for all engine health checks.
+        echo "[INFO] Waiting for Memcache MetaService host=$PREFILL_IP meta_port=5000 config_port=6000"
+        wait_for_meta 5000 6000
+        echo "[INFO] Memcache MetaService reachable from Decode host=$PREFILL_IP"
     fi
     echo "[INFO] Starting pooled $ROLE engines dp=$DP_SIZE"
 fi

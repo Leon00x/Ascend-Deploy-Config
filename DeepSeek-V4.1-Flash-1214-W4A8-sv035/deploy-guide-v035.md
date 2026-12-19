@@ -14,7 +14,7 @@ ModelArts 将请求转发到 P 端代理 `2999`。代理先调用 P 引擎，再
 ### 启动顺序
 
 1. P、D 分别执行 `entrypoint.sh`，由 `get_ip.py` 从 Rank Table 解析两端 IP。
-2. 默认两端并行启动。启用池化后，P 先启动 MetaService，再启动 P 引擎。D 等两者就绪后才启动引擎。
+2. 默认 P、D 并行加载模型。启用池化后，P 先启动 MetaService。D 确认 P 的 `5000`、`6000` 端口均可连接后即开始加载，无需等待 P 引擎就绪。
 3. 启动引擎时，`launch_online_dp.py` 按 rank 调用 `run_dp_template_p.sh` 或 `run_dp_template_d.sh`，模板直接执行 `vllm serve`。
 4. P 确认全部 10 个引擎的 `/health` 返回 HTTP 200 后，启动代理 `load_balance_proxy_server_example.py`。
 
@@ -50,7 +50,7 @@ P、D 使用不同的节点 IP，起始端口可以相同。默认无需填写�
 默认关闭。如需启用，在第 2、3 节将 P、D 的 `ENABLE_MEMCACHE_POOL` 都设为 `1`。
 
 - **依赖**　P、D 镜像均需安装 `memfabric-hybrid` 和 `memcache-hybrid`（发布分支使用 1.3.1），并支持 RDMA。
-- **资源**　每个 worker 默认使用 25 GB DRAM，每台预留约 200 GB。D 需能访问 P 的 `5000`、`6000` 和 `7100–7101`。
+- **资源**　每个 worker 默认使用 25 GB DRAM，每台预留约 200 GB。D 需能访问 P 的 MetaService 端口 `5000` 和 `6000`。
 - **启动参数**　池化时保留脚本生成的 `--kv-transfer-config` 和 D 端的 `--no-async-scheduling`。手动覆盖可能导致池化失效或 D 端卡住。
 - **验收**　查看 P 日志中的 `Memcache MetaService ready` 和 D 日志中的 `Starting pooled decode engines`。在 P 的 `:8000/metrics` 查看 `memcache_get_hits_dram_total`。若代理改用 `8000`，请在 P 端将 `MEMCACHE_METRICS_PORT` 改为其他空闲端口（如 `18000`）。仅命中 P 本地缓存时该计数不会增加。[社区验收说明](https://docs.vllm.ai/projects/ascend/en/v0.35.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5334-startup-and-verification)
 

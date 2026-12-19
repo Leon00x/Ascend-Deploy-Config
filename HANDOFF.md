@@ -28,7 +28,7 @@ git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 | 权重 / 镜像标签 | 1017 W4A8 / `v0.34.0rc1` | 1214 W4A8 / `v0.34.0rc1` |
 | P 并行度 / 端口 | DP1 × TP2 × PCP4 / `8001` | DP2 × TP1 × PCP4 / `7100–7101` |
 | D 并行度 / 端口 | DP4 × TP2 / `8002–8005` | DP8 × TP1 / `7100–7107` |
-| P / D 每 rank 每轮 token 预算 | 8192 / 512 | 4096 / 512 |
+| P / D 每 rank 每轮 token 预算 | 4096 / 512 | 4096 / 512 |
 | P / D 每 rank 最大序列数 | 16 / 72 | 16 / 72 |
 | P 端 MegaMoE | `enable_fused_mc2=2` | 沿用框架默认值 |
 | 代理 / DP RPC / 指标端口 | `8000` / `29500` / `9100` | `2999` / `12321` / `9100` |
@@ -50,7 +50,7 @@ git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 ## 4. 启动、池化和监控
 
 1. 两端挂载同一份权重和对应版本的完整脚本目录。ModelArts 的 P、D 单元都必须设置 `MODEL_PATH`。SFS 填 `/sfs/model/weight`。OBS 将脚本和权重分别挂载到 `/code/` 和 `/weight/`，填 `/weight/`。`entrypoint.sh` 调用 `get_ip.py` 解析 ModelArts Rank Table，`launch_online_dp.py` 按 rank 分配设备和端口，通过 `run_dp_template_p.sh` 或 `run_dp_template_d.sh` 启动 vLLM。
-2. 默认 `ENABLE_MEMCACHE_POOL=0`，P、D 并行启动，仍通过 `MooncakeConnectorV2` 直传 KV Cache。启用池化时两端都设为 `1`。P 先启动 MetaService 和 P 引擎，D 等待就绪后启动，默认关闭异步调度。纯 DRAM 方案每台预留约 200 GB，先核对对应指南的依赖、RDMA 和端口要求。
+2. 默认 `ENABLE_MEMCACHE_POOL=0`，P、D 并行启动，仍通过 `MooncakeConnectorV2` 直传 KV Cache。启用池化时两端都设为 `1`。P 先启动 MetaService。D 确认 P 的 `5000`、`6000` 均可连接后即与 P 并行加载，无需等待 P 引擎就绪。池化模式下 D 默认关闭异步调度。纯 DRAM 方案每台预留约 200 GB，先核对对应指南的依赖、RDMA 和端口要求。
 3. P 确认全部引擎 `/health` 返回 200 后才启动代理 `load_balance_proxy_server_example.py`。`check.sh` 执行启动、就绪、存活探针，P 就绪探针还检查代理 `/healthcheck`。
 4. `prefill_cache_log.py` 异步输出缓存日志。用 `X-Request-Id` 在 P 容器或 LTS 查 `event=prefill_cache` 和 `request_id=<请求 ID>`。日志中的 `cached_tokens=0` 表示零命中，`missing` 表示 P 未给出有效值，后者也可能在响应中回填为 0。池化命中看 P 端的 `memcache_get_hits_dram_total`。sv034 使用 `:18000/metrics`，sv035 默认使用 `:8000/metrics`，可用 `MEMCACHE_METRICS_PORT` 调整 sv035 的端口。
 5. `metrics_exporter.py` 在每次请求 `:9100/metrics` 时实时抓取本机各引擎，保留直方图和原标签，增加 `node_role`、`dp_rank`，各 rank 不求和。`vllm:` 改为 `vllm_`，过滤 `_created`。默认 `METRICS_MAX_BYTES=240000`，超限先移除 HELP，再整组裁剪。若目标平台仍限 32 KB，可改为 `32000` 并检查指标缺失情况。
@@ -73,7 +73,7 @@ uv run --directory DeepSeek-V4.1-Flash-1214-W4A8-sv035 --isolated --no-project -
 - [ ] 记录镜像摘要、权重版本、脚本差异、驱动和固件、启动命令及环境变量。保留旧服务或完整回退配置。按指南第 2、3 节核对两端各 8 卡和六项探针。
 - [ ] 先从 P 容器请求代理，再从 ModelArts 业务入口验证。连续发送相同长前缀，每次更换 `X-Request-Id`，核对 P 日志与 `usage.prompt_tokens_details.cached_tokens`。流式请求加 `"stream_options":{"include_usage":true}` 并检查末尾 usage 帧。
 - [ ] 两端检查 `vllm_engine_scrape_up`，P 应有 1 条、D 应有 4 条，值均为 1。记录 `vllm_exporter_payload_bytes`，确认 `vllm_exporter_families_dropped=0`，核对 AOM 实际入库的标签与指标。
-- [ ] 如需调优，对比 P 预算 4096/8192 与 `enable_fused_mc2` 取 0/2 的组合，记录吞吐、首 token 延迟和显存峰值。当前 P 预算翻倍用于补偿 DP 从 2 减到 1，单卡显存压力仍待测。D 保持 512。
+- [ ] sv034 的 P 端在预算 8192 时，1M 上下文所需 KV 缓存为 4.85 GiB，超过固定预算 4.56 GiB。已将 P 预算恢复为 4096，D 保持 512。先验证 1M 容量和启动结果，再评估吞吐。
 
 ### 再验证 sv035
 
