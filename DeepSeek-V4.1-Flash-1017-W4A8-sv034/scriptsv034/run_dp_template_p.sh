@@ -77,4 +77,4 @@ for arg in "$@"; do
         break
     done
 done
-exec vllm serve /sfs/model/weight "${defaults[@]}" "$@"
+exec vllm serve "${MODEL_PATH:-/sfs/model/weight}" "${defaults[@]}" "$@"

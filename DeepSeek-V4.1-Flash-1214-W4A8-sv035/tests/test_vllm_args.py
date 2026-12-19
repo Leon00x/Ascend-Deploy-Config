@@ -33,7 +33,7 @@ class EngineArguments(unittest.TestCase):
         subprocess.run(["bash", SCRIPTS / f"run_dp_template_{role}.sh", *args, *overrides],
                        check=True, env=self.env, capture_output=True, timeout=10)
         argv = Path(self.env["CAPTURE"]).read_text().split("\0")[:-1]
-        self.assertEqual(argv[:2], ["serve", "/sfs/model/weight"])
+        self.assertEqual(argv[:2], ["serve", self.env.get("MODEL_PATH", "/sfs/model/weight")])
         return argv
 
     def engine(self, role, *overrides):
@@ -73,6 +73,18 @@ class EngineArguments(unittest.TestCase):
                 options = shlex.split(example.replace(chr(92) + "\n", ""))[2:]
                 self.assertIn("--max-num-batched-tokens", options)
                 self.assertEqual(self.engine(role, *options), self.engine(role))
+
+    def test_obs_guide_uses_weight_mount(self):
+        guide = (ROOT / "deploy-guide-v035.md").read_text()
+        for section, role in enumerate(("p", "d"), start=2):
+            with self.subTest(role=role):
+                node = guide.split(f"## {section}. ")[1].split("\n## ")[0]
+                row = next(line for line in node.splitlines() if line.startswith("| `MODEL_PATH` |"))
+                self.assertIn("`/weight/`", row)
+                self.env["MODEL_PATH"] = "/weight/"
+                commands = re.findall(r"^bash /code/entrypoint.sh .*$", node, re.M)
+                self.assertEqual(len(commands), 1)
+                self.assertEqual(self.engine(role, *shlex.split(commands[0])[2:]), self.engine(role))
 
     def test_scalar_and_switch_overrides(self):
         result = self.engine("d", "--max-num-seqs", "96",

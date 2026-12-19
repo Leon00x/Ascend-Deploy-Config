@@ -56,28 +56,37 @@ P、D 使用不同的节点 IP，起始端口可以相同。默认无需填写�
 
 ### 权重下载
 
-在已挂载 SFS 的准备机上下载 [W4A8 权重](https://www.modelscope.cn/models/Eco-Tech/DeepSeek-V4.1-Flash-1214-w4a8)。将 `<SFS 挂载路径>` 替换为准备机上的实际路径。
+在准备机上下载 [W4A8 权重](https://www.modelscope.cn/models/Eco-Tech/DeepSeek-V4.1-Flash-1214-w4a8)。使用 SFS 时，将 `MODEL_ROOT` 设为 SFS 挂载路径。使用 OBS 时，设为本地下载目录，下载后将权重上传至 OBS。
 
 ```bash
 python -m pip install modelscope
-SFS_ROOT='<SFS 挂载路径>'
+MODEL_ROOT='<准备机上的实际路径>'
 modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1214-w4a8 \
-  --local_dir "$SFS_ROOT/deepseek-v4.1-flash-1214-w4a8/model/weight"
+  --local_dir "$MODEL_ROOT/deepseek-v4.1-flash-1214-w4a8/model/weight"
 ```
 
-下载完成后，确认 `model/weight/` 下直接包含 `config.json` 和权重分片。若先下载到本地，将模型目录的内容完整同步到该路径。两个容器共用这一份权重。
+下载完成后，确认 `model/weight/` 下直接包含 `config.json` 和权重分片。
 
 ### 文件挂载
 
-将本地 `scriptsv035/` **整个目录**上传到 SFS 的 `/deepseek-v4.1-flash-1214-w4a8/` 下。升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。
+P、D 两端选择同一种挂载方式，使用同一份权重和配套脚本。第 2、3 节的启动命令和三类健康检查按挂载方式选用。
 
-P、D 在「文件系统」中选择同一个 SFS，各配置一条挂载。
+#### OBS 挂载
 
-| 文件系统目录 | 容器挂载路径 |
-| --- | --- |
-| `/deepseek-v4.1-flash-1214-w4a8` | `/sfs` |
+将脚本和权重分别上传到两个 OBS 目录。P、D 各配置以下两条挂载。
 
-确认两端能读取 `/sfs/scriptsv035/entrypoint.sh`、`/sfs/scriptsv035/check.sh` 和 `/sfs/model/weight/config.json`。升级时清除指向旧版本的 `SCRIPTS_DIR`、`PROXY_SCRIPT`。
+| OBS 源目录 | 镜像目标目录 | 容器内检查路径 |
+| --- | --- | --- |
+| `scriptsv035/`，包含该目录下的全部文件 | `/code/` | `/code/entrypoint.sh`、`/code/check.sh` |
+| `model/weight/`，直接包含配置和权重分片 | `/weight/` | `/weight/config.json` |
+
+选择直接包含上述文件的源目录，避免多套一层子目录。在 ModelArts 的 P、D 两个单元中分别添加环境变量 `MODEL_PATH`，值填 `/weight/`。
+
+#### SFS 挂载
+
+将完整的 `scriptsv035/` 目录放在 `/deepseek-v4.1-flash-1214-w4a8/` 下，与 `model/` 同级。两端将该 SFS 目录挂载到 `/sfs`，确认能读取 `/sfs/scriptsv035/entrypoint.sh`、`/sfs/scriptsv035/check.sh` 和 `/sfs/model/weight/config.json`。
+
+升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。清除指向旧目录的 `SCRIPTS_DIR`、`PROXY_SCRIPT`，入口脚本会自动从自身所在目录加载其他脚本。
 
 ## 2. P 节点配置
 
@@ -93,15 +102,24 @@ P、D 在「文件系统」中选择同一个 SFS，各配置一条挂载。
 | `DECODE_DP_SIZE` | `8` |
 | `DECODE_TP_SIZE` | `1` |
 | `NODE_ROLE` | `prefill` |
+| `MODEL_PATH` | OBS 挂载填 `/weight/`。SFS 挂载可不填，默认 `/sfs/model/weight`。 |
 | `ENABLE_PREFILL_AFFINITY` | 可选，默认 `0`。仅 P 端设置，填 `1` 开启会话亲和。 |
 | `ENABLE_MEMCACHE_POOL` | `0`（默认，关闭池化）。启用时 P、D 两个单元都填 `1`。 |
 
 ### 启动命令
 
-将下面整行粘贴到 ModelArts P 单元的「启动命令」栏。
+按挂载方式选一条，整行粘贴到 ModelArts P 单元的「启动命令」栏。
+
+**SFS 挂载**
 
 ```bash
 bash /sfs/scriptsv035/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 4096 --max-num-seqs 16 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4900000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5}'
+```
+
+**OBS 挂载**
+
+```bash
+bash /code/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 4096 --max-num-seqs 16 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4900000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5}'
 ```
 
 P、D 的 vLLM 参数可直接追加到启动命令，未指定的沿用模板默认值。JSON 参数请传完整对象。TP、DP、PCP 在环境变量中设置，PP 固定为 1。Rank、DP 通信地址和端口由脚本分配。
@@ -132,11 +150,11 @@ P 端代理（`2999`）将请求交给本机两个 P 引擎之一（`7100–7101
 
 在「单元配置 > 健康检查」中，三类探针均选择「执行命令检查」。
 
-| 探针 | 健康检查命令 | 通过条件 | 推荐配置（周期 / 延时 / 超时 / 最大失败次数） |
-| --- | --- | --- | --- |
-| 启动 | `bash /sfs/scriptsv035/check.sh startup` | 本容器 `7100–7101` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
-| 就绪 | `bash /sfs/scriptsv035/check.sh readiness` | P 引擎的 `/health` 和本机代理的 `/healthcheck` 均返回 HTTP `200` | 10 秒 / 30 秒 / 5 秒 / 3 次 |
-| 存活 | `bash /sfs/scriptsv035/check.sh liveness` | 本容器 `7100–7101` 的 `/health` 均返回 HTTP `200` | 20 秒 / 30 秒 / 5 秒 / 5 次 |
+| 探针 | SFS 探针命令 | OBS 探针命令 | 通过条件 | 推荐配置（周期 / 延时 / 超时 / 最大失败次数） |
+| --- | --- | --- | --- | --- |
+| 启动 | `bash /sfs/scriptsv035/check.sh startup` | `bash /code/check.sh startup` | 本容器 `7100–7101` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
+| 就绪 | `bash /sfs/scriptsv035/check.sh readiness` | `bash /code/check.sh readiness` | P 引擎的 `/health` 和本机代理的 `/healthcheck` 均返回 HTTP `200` | 10 秒 / 30 秒 / 5 秒 / 3 次 |
+| 存活 | `bash /sfs/scriptsv035/check.sh liveness` | `bash /code/check.sh liveness` | 本容器 `7100–7101` 的 `/health` 均返回 HTTP `200` | 20 秒 / 30 秒 / 5 秒 / 5 次 |
 
 ## 3. D 节点配置
 
@@ -152,25 +170,34 @@ P 端代理（`2999`）将请求交给本机两个 P 引擎之一（`7100–7101
 | `DECODE_DP_SIZE` | `8` |
 | `DECODE_TP_SIZE` | `1` |
 | `NODE_ROLE` | `decode` |
+| `MODEL_PATH` | OBS 挂载填 `/weight/`。SFS 挂载可不填，默认 `/sfs/model/weight`。 |
 | `ENABLE_MEMCACHE_POOL` | `0`（默认，关闭池化）。启用时 P、D 两个单元都填 `1`。 |
 
 ### 启动命令
 
-将下面整行粘贴到 ModelArts D 单元的「启动命令」栏。
+按挂载方式选一条，整行粘贴到 ModelArts D 单元的「启动命令」栏。
+
+**SFS 挂载**
 
 ```bash
 bash /sfs/scriptsv035/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 512 --max-num-seqs 72 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4600000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"enforce_eager":true}'
+```
+
+**OBS 挂载**
+
+```bash
+bash /code/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 512 --max-num-seqs 72 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4600000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"enforce_eager":true}'
 ```
 
 ### 健康检查
 
 在「单元配置 > 健康检查」中，三类探针均选择「执行命令检查」。
 
-| 探针 | 健康检查命令 | 通过条件 | 推荐配置（周期 / 延时 / 超时 / 最大失败次数） |
-| --- | --- | --- | --- |
-| 启动 | `bash /sfs/scriptsv035/check.sh startup` | 本容器 `7100–7107` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
-| 就绪 | `bash /sfs/scriptsv035/check.sh readiness` | 同上 | 10 秒 / 30 秒 / 5 秒 / 3 次 |
-| 存活 | `bash /sfs/scriptsv035/check.sh liveness` | 同上 | 20 秒 / 30 秒 / 5 秒 / 5 次 |
+| 探针 | SFS 探针命令 | OBS 探针命令 | 通过条件 | 推荐配置（周期 / 延时 / 超时 / 最大失败次数） |
+| --- | --- | --- | --- | --- |
+| 启动 | `bash /sfs/scriptsv035/check.sh startup` | `bash /code/check.sh startup` | 本容器 `7100–7107` 的 `/health` 均返回 HTTP `200` | 60 秒 / 30 秒 / 5 秒 / 75 次 |
+| 就绪 | `bash /sfs/scriptsv035/check.sh readiness` | `bash /code/check.sh readiness` | 同上 | 10 秒 / 30 秒 / 5 秒 / 3 次 |
+| 存活 | `bash /sfs/scriptsv035/check.sh liveness` | `bash /code/check.sh liveness` | 同上 | 20 秒 / 30 秒 / 5 秒 / 5 次 |
 
 启动探针的重试时间应覆盖权重加载和引擎初始化。[ModelArts 健康检查参数说明](https://support.huaweicloud.com/inference-modelarts/inference2.0-modelarts-0095.html)
 
@@ -221,7 +248,7 @@ curl -fsS --noproxy '*' http://127.0.0.1:9100/metrics | grep -E '^vllm_(engine_s
 ## 6. sv035 部署说明
 
 - **启动参数**　沿用官方 A2 1P1D 的并行度和 token 预算。脚本只拦截由部署管理的并行度、Rank、DP 通信地址和端口参数，其余透传给 vLLM。
-- **权重加载**　若 SFS 加载较慢导致 CPU 通信组超时，可在 P、D 启动命令中追加 `--cpu-distributed-timeout-seconds` 和秒数，取值应覆盖最长加载时间。Gloo 默认超时为 1800 秒，另需核对探针和平台超时。[vLLM 0.34 参数说明](https://docs.vllm.ai/en/v0.34.0/cli/serve/#-cpu-distributed-timeout-seconds)
+- **权重加载**　若权重加载较慢导致 CPU 通信组超时，可在 P、D 启动命令中追加 `--cpu-distributed-timeout-seconds` 和秒数，取值应覆盖最长加载时间。Gloo 默认超时为 1800 秒，另需核对探针和平台超时。[vLLM 0.34 参数说明](https://docs.vllm.ai/en/v0.34.0/cli/serve/#-cpu-distributed-timeout-seconds)
 - **ModelArts**　旧版使用 TP1 时曾在 Engram 加载阶段报 `aclrtHostRegisterV2 rc=207001`。本版按社区 TP1 配置验证，遇到同类问题先保留日志，再评估 TP2。
 - **KV 池化**　默认关闭。启用时 P 启动 MetaService，使用官方纯 DRAM 配置。教程省略 D 的异步调度开关，脚本显式传 `--no-async-scheduling` 避免自动开启。
 - **代理与监控**　P 额外开启 `--enable-log-requests` 和 `--enable-prompt-tokens-details`。使用 [0.35rc 代理](https://github.com/vllm-project/vllm-ascend/blob/33b9d64d6de92cfddbadf891655dd5954d2cff11/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py)，默认 4 个 worker。保留按请求 ID 的缓存日志和按 rank 的实时指标采集。
