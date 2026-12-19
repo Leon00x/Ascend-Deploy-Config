@@ -49,7 +49,7 @@ git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 
 ## 4. 启动、池化和监控
 
-1. 两端挂载同一份权重和对应版本的完整脚本目录。SFS 使用 `/sfs/model/weight`，OBS 将脚本和权重分别挂载到 `/code/` 和 `/weight/`，并在 ModelArts 的 P、D 单元分别设置环境变量 `MODEL_PATH=/weight/`。`entrypoint.sh` 调用 `get_ip.py` 解析 ModelArts Rank Table，`launch_online_dp.py` 按 rank 分配设备和端口，通过 `run_dp_template_p.sh` 或 `run_dp_template_d.sh` 启动 vLLM。
+1. 两端挂载同一份权重和对应版本的完整脚本目录。ModelArts 的 P、D 单元都必须设置 `MODEL_PATH`。SFS 填 `/sfs/model/weight`。OBS 将脚本和权重分别挂载到 `/code/` 和 `/weight/`，填 `/weight/`。`entrypoint.sh` 调用 `get_ip.py` 解析 ModelArts Rank Table，`launch_online_dp.py` 按 rank 分配设备和端口，通过 `run_dp_template_p.sh` 或 `run_dp_template_d.sh` 启动 vLLM。
 2. 默认 `ENABLE_MEMCACHE_POOL=0`，P、D 并行启动，仍通过 `MooncakeConnectorV2` 直传 KV Cache。启用池化时两端都设为 `1`。P 先启动 MetaService 和 P 引擎，D 等待就绪后启动，默认关闭异步调度。纯 DRAM 方案每台预留约 200 GB，先核对对应指南的依赖、RDMA 和端口要求。
 3. P 确认全部引擎 `/health` 返回 200 后才启动代理 `load_balance_proxy_server_example.py`。`check.sh` 执行启动、就绪、存活探针，P 就绪探针还检查代理 `/healthcheck`。
 4. `prefill_cache_log.py` 异步输出缓存日志。用 `X-Request-Id` 在 P 容器或 LTS 查 `event=prefill_cache` 和 `request_id=<请求 ID>`。日志中的 `cached_tokens=0` 表示零命中，`missing` 表示 P 未给出有效值，后者也可能在响应中回填为 0。池化命中看 P 端的 `memcache_get_hits_dram_total`。sv034 使用 `:18000/metrics`，sv035 默认使用 `:8000/metrics`，可用 `MEMCACHE_METRICS_PORT` 调整 sv035 的端口。

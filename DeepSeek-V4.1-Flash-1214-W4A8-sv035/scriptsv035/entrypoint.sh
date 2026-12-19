@@ -19,7 +19,7 @@ for arg in "$@"; do
     case "${flag//_/-}" in
         -h|--help)
             echo 'Usage: bash entrypoint.sh [prefill|decode] [vLLM options]'
-            echo 'Set TP/DP/PCP in ModelArts. The launcher assigns ranks and ports.'
+            echo 'Set MODEL_PATH and TP/DP/PCP in ModelArts. The launcher assigns ranks and ports.'
             echo 'Run vllm serve --help for engine options.'
             exit 0 ;;
         --tensor-parallel-size|-tp) setting='PREFILL_TP_SIZE / DECODE_TP_SIZE' ;;
@@ -36,6 +36,7 @@ for arg in "$@"; do
 done
 [[ "$ROLE" == prefill || "$ROLE" == decode ]] ||
     fail 'Usage: bash entrypoint.sh [prefill|decode] [vLLM options] (or set NODE_ROLE)'
+[[ -n "${MODEL_PATH:-}" ]] || fail 'MODEL_PATH is required. Set it to the model directory in ModelArts.'
 
 PREFILL_PORT="${PREFILL_PORT:-7100}"
 DECODE_PORT="${DECODE_PORT:-7100}"

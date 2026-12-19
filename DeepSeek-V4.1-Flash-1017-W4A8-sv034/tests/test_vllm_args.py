@@ -22,6 +22,7 @@ class EngineArguments(unittest.TestCase):
         self.env = {
             "PATH": os.pathsep.join([directory.name, str(Path(sys.executable).parent), os.environ["PATH"]]),
             "CAPTURE": str(self.temp / "argv"),
+            "MODEL_PATH": "/sfs/model/weight",
         }
         stub = self.temp / "vllm"
         stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CAPTURE"\n')
@@ -33,7 +34,7 @@ class EngineArguments(unittest.TestCase):
         subprocess.run(["bash", SCRIPTS / f"run_dp_template_{role}.sh", *args, *overrides],
                        check=True, env=self.env, capture_output=True, timeout=10)
         argv = Path(self.env["CAPTURE"]).read_text().split("\0")[:-1]
-        self.assertEqual(argv[:2], ["serve", self.env.get("MODEL_PATH", "/sfs/model/weight")])
+        self.assertEqual(argv[:2], ["serve", self.env["MODEL_PATH"]])
         return argv
 
     def engine(self, role, *overrides):
@@ -62,12 +63,34 @@ class EngineArguments(unittest.TestCase):
                 self.assertIn("--max-num-batched-tokens", options)
                 self.assertEqual(self.engine(role, *options), self.engine(role))
 
+    def test_missing_or_empty_model_path_stops_before_discovery(self):
+        for role in ("prefill", "decode"):
+            for value in (None, ""):
+                with self.subTest(role=role, value=value):
+                    env = dict(self.env, NODE_ROLE=role)
+                    if value is None:
+                        del env["MODEL_PATH"]
+                    else:
+                        env["MODEL_PATH"] = value
+                    process = subprocess.run(["bash", SCRIPTS / "entrypoint.sh"], env=env,
+                                             text=True, capture_output=True, timeout=10)
+                    self.assertNotEqual(process.returncode, 0)
+                    self.assertIn("MODEL_PATH is required", process.stderr)
+                    self.assertNotIn("rank table", process.stderr.lower())
+
+    def test_custom_model_path_is_one_argument(self):
+        self.env["MODEL_PATH"] = "/custom mount/model"
+        for role in ("p", "d"):
+            self.argv(role)
+
     def test_obs_guide_uses_weight_mount(self):
         guide = (ROOT / "deploy-guide-v034.md").read_text()
         for section, role in enumerate(("p", "d"), start=2):
             with self.subTest(role=role):
                 node = guide.split(f"## {section}. ")[1].split("\n## ")[0]
                 row = next(line for line in node.splitlines() if line.startswith("| `MODEL_PATH` |"))
+                self.assertIn("必填", row)
+                self.assertIn("`/sfs/model/weight`", row)
                 self.assertIn("`/weight/`", row)
                 self.env["MODEL_PATH"] = "/weight/"
                 commands = re.findall(r"^bash /code/entrypoint.sh .*$", node, re.M)

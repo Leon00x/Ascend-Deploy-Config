@@ -69,7 +69,7 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1214-w4a8 \
 
 ### 文件挂载
 
-P、D 两端选择同一种挂载方式，使用同一份权重和配套脚本。第 2、3 节的启动命令和三类健康检查按挂载方式选用。
+P、D 两端选择同一种挂载方式，使用同一份权重和配套脚本。在 ModelArts 的 P、D 两个单元中都要设置 `MODEL_PATH`，填写容器内直接包含 `config.json` 的权重目录。未设置或值为空时，启动脚本会报错退出。第 2、3 节的启动命令和三类健康检查按挂载方式选用。
 
 #### OBS 挂载
 
@@ -80,11 +80,11 @@ P、D 两端选择同一种挂载方式，使用同一份权重和配套脚本�
 | `scriptsv035/`，包含该目录下的全部文件 | `/code/` | `/code/entrypoint.sh`、`/code/check.sh` |
 | `model/weight/`，直接包含配置和权重分片 | `/weight/` | `/weight/config.json` |
 
-选择直接包含上述文件的源目录，避免多套一层子目录。在 ModelArts 的 P、D 两个单元中分别添加环境变量 `MODEL_PATH`，值填 `/weight/`。
+选择直接包含上述文件的源目录，避免多套一层子目录。两端均填 `MODEL_PATH=/weight/`。
 
 #### SFS 挂载
 
-将完整的 `scriptsv035/` 目录放在 `/deepseek-v4.1-flash-1214-w4a8/` 下，与 `model/` 同级。两端将该 SFS 目录挂载到 `/sfs`，确认能读取 `/sfs/scriptsv035/entrypoint.sh`、`/sfs/scriptsv035/check.sh` 和 `/sfs/model/weight/config.json`。
+将完整的 `scriptsv035/` 目录放在 `/deepseek-v4.1-flash-1214-w4a8/` 下，与 `model/` 同级。两端将该 SFS 目录挂载到 `/sfs`，确认能读取 `/sfs/scriptsv035/entrypoint.sh`、`/sfs/scriptsv035/check.sh` 和 `/sfs/model/weight/config.json`。两端均填 `MODEL_PATH=/sfs/model/weight`。
 
 升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。清除指向旧目录的 `SCRIPTS_DIR`、`PROXY_SCRIPT`，入口脚本会自动从自身所在目录加载其他脚本。
 
@@ -102,7 +102,7 @@ P、D 两端选择同一种挂载方式，使用同一份权重和配套脚本�
 | `DECODE_DP_SIZE` | `8` |
 | `DECODE_TP_SIZE` | `1` |
 | `NODE_ROLE` | `prefill` |
-| `MODEL_PATH` | OBS 挂载填 `/weight/`。SFS 挂载可不填，默认 `/sfs/model/weight`。 |
+| `MODEL_PATH` | **必填**。OBS 挂载填 `/weight/`，SFS 挂载填 `/sfs/model/weight`。 |
 | `ENABLE_PREFILL_AFFINITY` | 可选，默认 `0`。仅 P 端设置，填 `1` 开启会话亲和。 |
 | `ENABLE_MEMCACHE_POOL` | `0`（默认，关闭池化）。启用时 P、D 两个单元都填 `1`。 |
 
@@ -170,7 +170,7 @@ P 端代理（`2999`）将请求交给本机两个 P 引擎之一（`7100–7101
 | `DECODE_DP_SIZE` | `8` |
 | `DECODE_TP_SIZE` | `1` |
 | `NODE_ROLE` | `decode` |
-| `MODEL_PATH` | OBS 挂载填 `/weight/`。SFS 挂载可不填，默认 `/sfs/model/weight`。 |
+| `MODEL_PATH` | **必填**。OBS 挂载填 `/weight/`，SFS 挂载填 `/sfs/model/weight`。 |
 | `ENABLE_MEMCACHE_POOL` | `0`（默认，关闭池化）。启用时 P、D 两个单元都填 `1`。 |
 
 ### 启动命令
