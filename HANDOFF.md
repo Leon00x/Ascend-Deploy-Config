@@ -1,21 +1,21 @@
 # DeepSeek V4.1 Flash W4A8 · ModelArts 部署交接
 
-更新于 2026-12-18 · [代码仓库](https://github.com/Leon00x/Ascend-Deploy-Config) · 分支 `main`
+更新于 2026-12-25 · [代码仓库](https://github.com/Leon00x/Ascend-Deploy-Config) · 分支 `main`
 
-**先验收 sv034，再单独测试 sv035。** 两版都部署在两台 Atlas A2 上，每台 8 张 NPU。P 负责预填充，D 负责解码。当前最大的未决问题是 sv035 能否在目标资源池以 TP1 加载 1214 权重。sv034 继续使用已有启动成功反馈的 TP2 配置。
+**保留 sv034 作为压测基线，单独验证 sv035。** 两版都使用两台 Atlas A2，每台 8 张 NPU，P 负责预填充，D 负责解码。sv035 沿用 sv034 的 TP2 拓扑，重点验证 1214 权重、自动 KV 容量、P 端 8192 和 D 端 DSpark 图执行。
 
 ## 1. 接手时先看这里
 
 | 范围 | 交接时的状态 | 接手动作 |
 | --- | --- | --- |
-| Git 基线 | [74a7d7e](https://github.com/Leon00x/Ascend-Deploy-Config/commit/74a7d7e8897345fc79254d5f591dd5060870e59a) 已推送到 `main`，包含两版亲和开关、sv035 完整目录和交接文档 | 运行下方命令核对本地工作树与基线的差异 |
-| [sv034 指南](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/deploy-guide-v034.md) · [脚本](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/scriptsv034/) | 1017 权重，TP2，会话亲和默认关闭 | 优先验收，记录实际部署的脚本版本 |
-| [sv035 指南](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/deploy-guide-v035.md) · [脚本](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/scriptsv035/) | 1214 权重，TP1，会话亲和默认关闭 | 单独验证镜像、权重加载和新版代理 |
+| Git 基线 | [f0f3dfb](https://github.com/Leon00x/Ascend-Deploy-Config/commit/f0f3dfb8874d6a5c4a3e85fb5718b12ad8255069) 已归档 sv034 直接启动压测数据，保留 sv035 调整前的配置 | 运行下方命令核对本地工作树与基线的差异 |
+| [sv034 指南](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/deploy-guide-v034.md) · [脚本](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/scriptsv034/) | 1017 权重，TP2，会话亲和默认关闭 | 对照 [12 月 20 日直接启动报告](./测试数据/DeepSeek-V4.1-Flash-W4A8-sv034-直接启动性能测试报告-2026-12-20.md) 复测 |
+| [sv035 指南](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/deploy-guide-v035.md) · [脚本](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/scriptsv035/) | 1214 权重，TP2，会话亲和默认关闭 | 单独验证镜像、权重加载和新版代理 |
 
 ```bash
 git status --short --branch --untracked-files=all
 git log -1 --oneline
-git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-1214-W4A8-sv035/
+git diff f0f3dfb -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-1214-W4A8-sv035/
 ```
 
 ## 2. 两版默认配置
@@ -25,19 +25,23 @@ git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 | 配置 | sv034 · 交付主线 | sv035 · 验证方案 |
 | --- | --- | --- |
 | 参考教程 | [v0.34.0rc A2 1P1D](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment) | [v0.35.0rc A2 1P1D](https://docs.vllm.ai/projects/ascend/en/v0.35.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#52-1p1d-pd-disaggregated-deployment) |
-| 权重 / 镜像标签 | 1017 W4A8 / `v0.34.0rc1` | 1214 W4A8 / `v0.34.0rc1` |
-| P 并行度 / 端口 | DP1 × TP2 × PCP4 / `8001` | DP2 × TP1 × PCP4 / `7100–7101` |
-| D 并行度 / 端口 | DP4 × TP2 / `8002–8005` | DP8 × TP1 / `7100–7107` |
-| P / D 每 rank 每轮 token 预算 | 4096 / 512 | 4096 / 512 |
+| 权重 / 镜像标签 | 1017 W4A8 / `v0.34.0rc1` | 1214 W4A8 / `v0.35.0rc1` |
+| P 并行度 / 端口 | DP1 × TP2 × PCP4 / `8001` | DP1 × TP2 × PCP4 / `7100` |
+| D 并行度 / 端口 | DP4 × TP2 / `8002–8005` | DP4 × TP2 / `7100–7103` |
+| P / D 每 rank 每轮 token 预算 | 4096 / 512 | 8192 / 512 |
 | P / D 每 rank 最大序列数 | 16 / 72 | 16 / 72 |
-| P 端 MegaMoE | `enable_fused_mc2=2` | 沿用框架默认值 |
+| P 端 MegaMoE | `enable_fused_mc2=2` | `enable_fused_mc2=2` |
+| P / D 显存利用率参数 | `0.97` / `0.97` | `0.92` / `0.95` |
+| P / D KV Cache | 固定 `4900000000` / `4600000000` 字节 | 两端自动测算 |
+| D 端 DSpark `enforce_eager` | `true` | `false` |
+| P / D `ACLNN_CACHE_LIMIT` | 模板未设置 | 默认 `100000`，可通过环境变量覆盖 |
 | 代理 / DP RPC / 指标端口 | `8000` / `29500` / `9100` | `2999` / `12321` / `9100` |
 
-两版都使用 Model Runner V2、PP1、最大上下文 1,048,576 token 和 DSpark 步长 5。P、D 分别固定 KV Cache 为 4,900,000,000 和 4,600,000,000 字节。单独修改 `--gpu-memory-utilization` 不会改变这两个值。
+两版都使用 Model Runner V2、PP1、最大上下文 1,048,576 token 和 DSpark 步长 5。升级 sv035 时，在 ModelArts 两个单元同步更新五个拓扑变量和启动命令，移除旧的 `--kv-cache-memory-bytes`。显式指定该参数会覆盖自动分配策略。
 
-**sv035 的版本号指教程和代理版本。** 按上次确认的方案，镜像和端口沿用当时的官方教程，镜像仍选 `quay.io/ascend/vllm-ascend:v0.34.0rc1`。该镜像与 1214 权重及新版参数的兼容性待实测。
+sv035 按[官方 A2 教程第 4.1 节](https://docs.vllm.ai/projects/ascend/en/v0.35.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#41-docker-image-installation)选用 `quay.io/ascend/vllm-ascend:v0.35.0rc1`。同步到 SWR 后，P、D 两端使用同一份镜像。1214 权重和 TP2 调优配置仍需在 ModelArts 上实测。
 
-历史方案保留在 [original](./DeepSeek-V4.1-Flash-1017-W4A8-original/) 和 [sv032](./DeepSeek-V4.1-Flash-1017-W4A8-sv032/)。前者 P 为 DP1/TP8，D 为 DP4/TP2。后者使用 1017 权重，并行度与 sv035 相同。
+历史方案保留在 [original](./DeepSeek-V4.1-Flash-1017-W4A8-original/) 和 [sv032](./DeepSeek-V4.1-Flash-1017-W4A8-sv032/)。前者 P 为 DP1/TP8，D 为 DP4/TP2。后者使用 1017 权重，P 为 DP2/TP1/PCP4，D 为 DP8/TP1。
 
 ## 3. 已确认的配置规则
 
@@ -45,7 +49,7 @@ git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 - **入口仅保留八类拓扑参数。** `--tensor-parallel-size`、`--data-parallel-size`、`--prefill-context-parallel-size`、`--pipeline-parallel-size`、`--data-parallel-rank`、`--data-parallel-address`、`--data-parallel-rpc-port`、`--port` 及对应别名不能从 vLLM 启动参数覆盖。
 - **调优使用 vLLM 原生参数。** 命令行覆盖模板默认值，JSON 传完整对象，未指定项沿用模板。其他选项直接透传，包括池化相关选项。参数兼容性由 vLLM 校验，不恢复旧的 `vllm_args.py` 白名单。
 - **改端口时同步平台配置。** 两端保持 `PREFILL_PORT`、`DECODE_PORT` 一致，按需调整 `DP_RPC_PORT`。修改 `PROXY_PORT` 或 `METRICS_PORT` 后，同步修改 ModelArts 业务入口或自定义采集端口，并核对网络放通规则。
-- **会话亲和默认关闭。** 仅 P 端可设 `ENABLE_PREFILL_AFFINITY=1`，未设或设为 `0` 都关闭。sv034 只有一个 P 引擎。sv035 测试亲和时，同一会话保持 `X-Session-Id` 不变，确认平台透传该头。D 端仍按负载分配。请求日志和缓存明细默认开启。
+- **会话亲和默认关闭。** 仅 P 端可设 `ENABLE_PREFILL_AFFINITY=1`，未设或设为 `0` 都关闭。两版默认都只有一个 P 引擎。调整为多个 P 引擎后测试亲和时，同一会话保持 `X-Session-Id` 不变，确认平台透传该头。D 端仍按负载分配。请求日志和缓存明细默认开启。
 
 ## 4. 启动、池化和监控
 
@@ -57,7 +61,7 @@ git diff 74a7d7e -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 
 ## 5. 验证记录与下一步
 
-2026-12-18 在 Python 3.12 隔离环境复测 `74a7d7e`，sv034 通过 25 项，sv035 通过 26 项。此前的模拟联调覆盖池化开关、代理、探针、指标、流式与非流式请求，以及亲和变量未设置、0、1 三种情况。真实权重加载、RDMA 和性能仍需实机验收。
+2026-12-23 在 Python 3.12 隔离环境复测，sv034 通过 28 项，sv035 通过 31 项。sv035 另用模拟引擎、HTTP 响应、代理和指标进程验证了默认入口、五个 rank 的设备和端口分配、代理后端列表及采集数量。真实权重加载、RDMA 和性能仍需实机验收。
 
 从仓库根目录用 `uv` 创建临时隔离环境并运行测试。已有 Python 3.12 虚拟环境时，也可安装下列五个依赖后，在各版本目录运行 `python -B -m unittest discover -s tests`。
 
@@ -68,18 +72,19 @@ uv run --directory DeepSeek-V4.1-Flash-1214-W4A8-sv035 --isolated --no-project -
   --with prometheus-client,httpx,regex,fastapi,uvicorn python -B -m unittest discover -s tests
 ```
 
-### 先验收 sv034
+### sv034 基线复测
 
 - [ ] 记录镜像摘要、权重版本、脚本差异、驱动和固件、启动命令及环境变量。保留旧服务或完整回退配置。按指南第 2、3 节核对两端各 8 卡和六项探针。
 - [ ] 先从 P 容器请求代理，再从 ModelArts 业务入口验证。连续发送相同长前缀，每次更换 `X-Request-Id`，核对 P 日志与 `usage.prompt_tokens_details.cached_tokens`。流式请求加 `"stream_options":{"include_usage":true}` 并检查末尾 usage 帧。
 - [ ] 两端检查 `vllm_engine_scrape_up`，P 应有 1 条、D 应有 4 条，值均为 1。记录 `vllm_exporter_payload_bytes`，确认 `vllm_exporter_families_dropped=0`，核对 AOM 实际入库的标签与指标。
 - [ ] sv034 的 P 端在预算 8192 时，1M 上下文所需 KV 缓存为 4.85 GiB，超过固定预算 4.56 GiB。已将 P 预算恢复为 4096，D 保持 512。先验证 1M 容量和启动结果，再评估吞吐。
 
-### 再验证 sv035
+### sv035 实机验证
 
-- [ ] 先按指南默认配置验证 1214 权重能否加载，核对 P 的 2 个和 D 的 8 个引擎。若 TP1 再次失败，保留首个报错的节点、rank 和完整日志，再评估 TP2。
-- [ ] 历史四个 D rank 样本共 49 个指标族，合并后 224,487 字节，去掉 HELP 后 219,145 字节。重新测八个 D rank 的响应大小和裁剪数，确认关键指标在 AOM 可见。
-- [ ] 亲和与池化分开测试。先对照亲和开关下的 `prefill_endpoint` 和缓存命中，再单独启用池化，检查 MetaService、D 启动顺序和 DRAM 命中。
+- [ ] 按指南验证 1214 权重加载、P 的 1 个引擎和 D 的 4 个引擎就绪、代理流式和非流式推理。记录两端自动分配的 KV 容量、1M 上下文容量检查和 HBM 峰值。
+- [ ] 核对 P 端 MegaMoE 和 D 端 DSpark 捕图日志。若 P 端显存不足，先改回 4096 复测。若 D 端捕图失败，单独将 DSpark 的 `enforce_eager` 改回 `true`。
+- [ ] 历史四个 D rank 样本共 49 个指标族，合并后 224,487 字节，去掉 HELP 后 219,145 字节。重新测四个 D rank 的响应大小和裁剪数，确认关键指标在 AOM 可见。
+- [ ] 先用直传复测 sv034 的 48 组常规场景和 69,500 输入、658 输出、约 85% 缓存命中的五档并发，比较 TTFT、TPOT、输出吞吐和错误率。另测池化时检查 MetaService、D 启动顺序和 DRAM 命中。
 
 ### Engram 故障留档
 

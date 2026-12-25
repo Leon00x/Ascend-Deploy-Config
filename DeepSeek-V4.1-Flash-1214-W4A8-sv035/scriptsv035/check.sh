@@ -14,9 +14,9 @@ role="${NODE_ROLE:-${2:-}}"
     fail 'Set NODE_ROLE to prefill or decode, or pass the role as the second argument'
 
 if [[ "$role" == prefill ]]; then
-    first_port="${PREFILL_PORT:-7100}" dp_size="${PREFILL_DP_SIZE:-2}"
+    first_port="${PREFILL_PORT:-7100}" dp_size="${PREFILL_DP_SIZE:-1}"
 else
-    first_port="${DECODE_PORT:-7100}" dp_size="${DECODE_DP_SIZE:-8}"
+    first_port="${DECODE_PORT:-7100}" dp_size="${DECODE_DP_SIZE:-4}"
 fi
 [[ "$first_port" =~ ^[1-9][0-9]{0,4}$ && "$dp_size" =~ ^[1-8]$ ]] ||
     fail "Invalid $role engine port or DP size"

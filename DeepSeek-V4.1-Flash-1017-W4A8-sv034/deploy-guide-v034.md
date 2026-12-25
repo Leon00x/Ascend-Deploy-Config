@@ -67,7 +67,7 @@ docker pull quay.io/ascend/vllm-ascend:v0.34.0rc1
 
 ### 权重下载
 
-在准备机上下载 [W4A8 权重](https://www.modelscope.cn/models/Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8)。使用 SFS 时，将 `MODEL_ROOT` 设为 SFS 挂载路径。使用 OBS 时，设为本地下载目录，下载后将权重上传至 OBS。
+在准备机上下载 [W4A8 权重](https://www.modelscope.cn/models/Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8)。`MODEL_ROOT` 仅用于准备机。使用 SFS 时，填 SFS 根目录在准备机上的挂载点（例如 `/mnt/sfs`）。使用 OBS 时，填本地下载目录。下方命令会自动追加 `deepseek-v4.1-flash-1017-w4a8/model/weight`，填写时避免重复。
 
 ```bash
 python -m pip install modelscope
@@ -76,26 +76,97 @@ modelscope download --model Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8 \
   --local_dir "$MODEL_ROOT/deepseek-v4.1-flash-1017-w4a8/model/weight"
 ```
 
-下载完成后，确认 `model/weight/` 下直接包含 `config.json` 和权重分片。
+下载后，将本版完整的 `scriptsv034/` 复制到 `$MODEL_ROOT/deepseek-v4.1-flash-1017-w4a8/`，与 `model/` 同级。使用 OBS 时，将整理好的 `deepseek-v4.1-flash-1017-w4a8/` 目录连同内容上传到桶中。
 
 ### 文件挂载
 
-P、D 两端选择同一种挂载方式，使用同一份权重和配套脚本。在 ModelArts 的 P、D 两个单元中都要设置 `MODEL_PATH`，填写容器内直接包含 `config.json` 的权重目录。未设置或值为空时，启动脚本会报错退出。第 2、3 节的启动命令和三类健康检查按挂载方式选用。
+**SFS 和 OBS 二选一。P、D 两个推理单元分别配置相同的挂载。** 在 ModelArts 中，「源目录」选存储端的目录，「镜像目标目录」填容器内的挂载点。两端都必须设置 `MODEL_PATH`，指向容器内直接包含 `config.json` 的目录。留空会导致启动失败。
 
-#### OBS 挂载
-
-将脚本和权重分别上传到两个 OBS 目录。P、D 各配置以下两条挂载。
-
-| OBS 源目录 | 镜像目标目录 | 容器内检查路径 |
+| 每个单元的配置 | SFS | OBS |
 | --- | --- | --- |
-| `scriptsv034/`，包含该目录下的全部文件 | `/code/` | `/code/entrypoint.sh`、`/code/check.sh` |
-| `model/weight/`，直接包含配置和权重分片 | `/weight/` | `/weight/config.json` |
+| 挂载条数 | 1 条，脚本和权重共用 | 2 条，脚本和权重分开 |
+| 镜像目标目录 | `/sfs` | 脚本 `/code/`，权重 `/weight/` |
+| `MODEL_PATH` | `/sfs/model/weight` | `/weight/` |
+| 启动脚本 | `/sfs/scriptsv034/entrypoint.sh` | `/code/entrypoint.sh` |
+| 三类探针共用脚本 | `/sfs/scriptsv034/check.sh` | `/code/check.sh` |
 
-选择直接包含上述文件的源目录，避免多套一层子目录。两端均填 `MODEL_PATH=/weight/`。
+#### 挂载前的存储目录
 
-#### SFS 挂载
+以下示例从 SFS 根目录或 OBS 桶根目录开始。若实际存放在其他前缀下，选择源目录时补上该前缀，镜像目标目录保持不变。
 
-将完整的 `scriptsv034/` 目录放在 `/deepseek-v4.1-flash-1017-w4a8/` 下，与 `model/` 同级。两端将该 SFS 目录挂载到 `/sfs`，确认能读取 `/sfs/scriptsv034/entrypoint.sh`、`/sfs/scriptsv034/check.sh` 和 `/sfs/model/weight/config.json`。两端均填 `MODEL_PATH=/sfs/model/weight`。
+```text
+deepseek-v4.1-flash-1017-w4a8/    ← SFS 选这一层
+├── scriptsv034/                  ← OBS 脚本选这一层
+│   ├── entrypoint.sh
+│   ├── check.sh
+│   └── 其余配套脚本
+└── model/
+    └── weight/                   ← OBS 权重选这一层
+        ├── config.json
+        └── *.safetensors
+```
+
+#### SFS 挂载（P、D 各 1 条）
+
+| SFS 源目录 | 镜像目标目录 |
+| --- | --- |
+| `/deepseek-v4.1-flash-1017-w4a8/` | `/sfs` |
+
+挂载后，容器内的 `/sfs` 下应直接看到 `scriptsv034/` 和 `model/`。
+
+```text
+/sfs/
+├── scriptsv034/
+│   ├── entrypoint.sh
+│   └── check.sh
+└── model/
+    └── weight/
+        └── config.json
+```
+
+如果看到 `/sfs/deepseek-v4.1-flash-1017-w4a8/scriptsv034/`，说明源目录选高了一层。将源目录从 SFS 根目录改为上表中的模型目录。
+
+#### OBS 挂载（P、D 各 2 条）
+
+将 `<bucket>` 替换为实际桶名。分别选择直接包含 `entrypoint.sh` 和 `config.json` 的目录。
+
+| OBS 源目录示例 | 镜像目标目录 |
+| --- | --- |
+| `obs://<bucket>/deepseek-v4.1-flash-1017-w4a8/scriptsv034/` | `/code/` |
+| `obs://<bucket>/deepseek-v4.1-flash-1017-w4a8/model/weight/` | `/weight/` |
+
+挂载后，容器内应能直接访问下列文件。
+
+```text
+/
+├── code/
+│   ├── entrypoint.sh
+│   └── check.sh
+└── weight/
+    └── config.json
+```
+
+如果看到 `/code/scriptsv034/entrypoint.sh` 或 `/weight/weight/config.json`，检查上传时是否多套了一层目录，并按上表重新选择对应的源目录。
+
+#### 容器内检查
+
+第 2、3 节的启动命令和三类探针均选用对应挂载方式的示例。进入 P、D 容器后，分别在 Bash 中执行以下命令，核对 `MODEL_PATH` 以及关键文件是否可读。
+
+```bash
+(
+  case "${MODEL_PATH:-}" in
+    /sfs/model/weight|/sfs/model/weight/) scripts=/sfs/scriptsv034 ;;
+    /weight|/weight/) scripts=/code ;;
+    *) echo "请检查 MODEL_PATH=${MODEL_PATH:-未设置}" >&2; exit 1 ;;
+  esac
+  for file in "$scripts/entrypoint.sh" "$scripts/check.sh" "${MODEL_PATH%/}/config.json"; do
+    [[ -f "$file" && -r "$file" ]] || { echo "文件缺失或不可读 $file" >&2; exit 1; }
+    echo "可读 $file"
+  done
+)
+```
+
+#### 升级已有服务
 
 升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。清除指向旧目录的 `SCRIPTS_DIR`、`PROXY_SCRIPT`，入口脚本会自动从自身所在目录加载其他脚本。
 

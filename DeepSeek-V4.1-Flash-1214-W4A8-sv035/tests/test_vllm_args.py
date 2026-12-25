@@ -25,12 +25,13 @@ class EngineArguments(unittest.TestCase):
             "MODEL_PATH": "/sfs/model/weight",
         }
         stub = self.temp / "vllm"
-        stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CAPTURE"\n')
+        stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CAPTURE"\n'
+                        'printf "%s" "$ACLNN_CACHE_LIMIT" > "$CAPTURE.aclnn"\n')
         stub.chmod(0o755)
 
     def argv(self, role, *overrides):
-        args = (["0,1,2,3", "7100", "2", "0", "192.0.2.1", "12321", "1", "4", "1"]
-                if role == "p" else ["0", "7100", "8", "0", "192.0.2.2", "12321", "1", "1", "1"])
+        args = (["0,1,2,3,4,5,6,7", "7100", "1", "0", "192.0.2.1", "12321", "2", "4", "1"]
+                if role == "p" else ["0,1", "7100", "4", "0", "192.0.2.2", "12321", "2", "1", "1"])
         subprocess.run(["bash", SCRIPTS / f"run_dp_template_{role}.sh", *args, *overrides],
                        check=True, env=self.env, capture_output=True, timeout=10)
         argv = Path(self.env["CAPTURE"]).read_text().split("\0")[:-1]
@@ -53,17 +54,55 @@ class EngineArguments(unittest.TestCase):
             result[flag] = value
         return result
 
-    def test_official_a2_defaults(self):
-        for role, dp, pcp, budget, seqs in (("p", "2", "4", "4096", "16"), ("d", "8", "1", "512", "72")):
+    def test_tp2_defaults(self):
+        for role, pcp, budget, seqs, utilization in (("p", "4", "8192", "16", "0.92"),
+                                                     ("d", "1", "512", "72", "0.95")):
             args = self.engine(role)
-            self.assertEqual(args["--data-parallel-size"], dp)
-            self.assertEqual(args["--tensor-parallel-size"], "1")
+            self.assertEqual(args["--tensor-parallel-size"], "2")
             self.assertEqual(args["--prefill-context-parallel-size"], pcp)
             self.assertEqual(args["--pipeline-parallel-size"], "1")
             self.assertEqual(args["--max-num-batched-tokens"], budget)
             self.assertEqual(args["--max-num-seqs"], seqs)
-            self.assertNotIn("enable_fused_mc2", args["--additional-config"])
+            self.assertEqual(args["--gpu-memory-utilization"], utilization)
+            self.assertNotIn("--kv-cache-memory-bytes", args)
             self.assertEqual(args["--engram-config"], {"cpu_offload": True, "dp_shared_memory": True})
+            spec = {"method": "dspark", "num_speculative_tokens": 5}
+            if role == "p":
+                self.assertFalse(any(k.startswith("--data-parallel-") for k in args))
+                self.assertIn("--enforce-eager", args)
+                self.assertEqual(args["--additional-config"]["enable_fused_mc2"], 2)
+            else:
+                self.assertEqual(args["--data-parallel-size"], "4")
+                self.assertNotIn("enable_fused_mc2", args["--additional-config"])
+                self.assertEqual(args["--compilation-config"]["cudagraph_mode"], "FULL_DECODE_ONLY")
+                spec["enforce_eager"] = False
+            self.assertEqual(args["--speculative-config"], spec)
+
+    def test_explicit_kv_budget_and_aclnn_override(self):
+        for role in "pd":
+            self.env.pop("ACLNN_CACHE_LIMIT", None)
+            defaults = self.engine(role)
+            self.assertEqual((self.temp / "argv.aclnn").read_text(), "100000")
+            self.env["ACLNN_CACHE_LIMIT"] = "80000"
+            result = self.engine(role, "--kv-cache-memory-bytes", "5500000000")
+            self.assertEqual(result, {**defaults, "--kv-cache-memory-bytes": "5500000000"})
+            self.assertEqual((self.temp / "argv.aclnn").read_text(), "80000")
+
+    def test_default_probe_endpoints(self):
+        curl = self.temp / "curl"
+        curl.write_text('#!/bin/bash\necho "${!#}" >> "$CAPTURE"\necho 200\n')
+        curl.chmod(0o755)
+        capture = Path(self.env["CAPTURE"])
+        for role, count in (("prefill", 1), ("decode", 4)):
+            for probe in ("startup", "readiness", "liveness"):
+                with self.subTest(role=role, probe=probe):
+                    capture.write_text("")
+                    subprocess.run(["bash", SCRIPTS / "check.sh", probe, role],
+                                   check=True, env=self.env, capture_output=True, timeout=10)
+                    urls = [f"http://127.0.0.1:{7100+i}/health" for i in range(count)]
+                    if role == "prefill" and probe == "readiness":
+                        urls.append("http://127.0.0.1:2999/healthcheck")
+                    self.assertCountEqual(capture.read_text().splitlines(), urls)
 
     def test_guide_commands_match_defaults(self):
         guide = (ROOT / "deploy-guide-v035.md").read_text()

@@ -10,6 +10,7 @@ export HCCL_OP_EXPANSION_MODE=AIV
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_RT_VISIBLE_DEVICES="$1"
 export HCCL_INTRA_ROCE_ENABLE=1
+export ACLNN_CACHE_LIMIT="${ACLNN_CACHE_LIMIT:-100000}"
 
 parallel_args=(--tensor-parallel-size "$7" --prefill-context-parallel-size "$8" --pipeline-parallel-size "${9:-1}")
 if (( $3 > 1 )); then
@@ -32,7 +33,7 @@ defaults=(
     --seed 1024
     --served-model-name dsv41
     --max-model-len 1048576
-    --max-num-batched-tokens 4096
+    --max-num-batched-tokens 8192
     --max-num-seqs 16
     --speculative-config '{"num_speculative_tokens":5,"method":"dspark"}'
     --trust-remote-code
@@ -42,8 +43,7 @@ defaults=(
     --tool-call-parser deepseek_v41
     --enable-auto-tool-choice
     --safetensors-load-strategy lazy
-    --gpu-memory-utilization 0.97
-    --kv-cache-memory-bytes 4900000000
+    --gpu-memory-utilization 0.92
     --quantization ascend
     --enforce-eager
     --swa-bounded-replay
@@ -53,6 +53,7 @@ defaults=(
     --engram-config '{"cpu_offload":true,"dp_shared_memory":true}'
     --additional-config '{
         "enable_cpu_binding":true,
+        "enable_fused_mc2":2,
         "enable_flashcomm1":false,
         "enable_shared_expert_dp":true
     }'

@@ -41,9 +41,9 @@ done
 PREFILL_PORT="${PREFILL_PORT:-7100}"
 DECODE_PORT="${DECODE_PORT:-7100}"
 PROXY_PORT="${PROXY_PORT:-2999}"
-export PREFILL_DP_SIZE="${PREFILL_DP_SIZE:-2}" PREFILL_TP_SIZE="${PREFILL_TP_SIZE:-1}"
+export PREFILL_DP_SIZE="${PREFILL_DP_SIZE:-1}" PREFILL_TP_SIZE="${PREFILL_TP_SIZE:-2}"
 PREFILL_PCP_SIZE="${PREFILL_PCP_SIZE:-4}"
-export DECODE_DP_SIZE="${DECODE_DP_SIZE:-8}" DECODE_TP_SIZE="${DECODE_TP_SIZE:-1}"
+export DECODE_DP_SIZE="${DECODE_DP_SIZE:-4}" DECODE_TP_SIZE="${DECODE_TP_SIZE:-2}"
 DP_RPC_PORT="${DP_RPC_PORT:-12321}"
 HEALTH_CHECK_TIMEOUT_S="${HEALTH_CHECK_TIMEOUT_S:-3600}"
 HEALTH_CHECK_INTERVAL_S="${HEALTH_CHECK_INTERVAL_S:-5}"
@@ -61,9 +61,9 @@ for name in PREFILL_DP_SIZE PREFILL_TP_SIZE PREFILL_PCP_SIZE DECODE_DP_SIZE DECO
     [[ "${!name}" =~ ^[1-8]$ ]] || fail "$name must be an integer from 1 to 8"
 done
 (( PREFILL_DP_SIZE * PREFILL_TP_SIZE * PREFILL_PCP_SIZE == 8 )) ||
-    fail 'A2 Prefill requires DP × TP × PCP = 8. Set PREFILL_DP_SIZE=2, PREFILL_TP_SIZE=1, PREFILL_PCP_SIZE=4 for this recipe.'
+    fail 'A2 Prefill requires DP × TP × PCP = 8. Set PREFILL_DP_SIZE=1, PREFILL_TP_SIZE=2, PREFILL_PCP_SIZE=4 for this recipe.'
 (( DECODE_DP_SIZE * DECODE_TP_SIZE == 8 )) ||
-    fail 'A2 Decode requires DP × TP = 8. Set DECODE_DP_SIZE=8, DECODE_TP_SIZE=1 for this recipe.'
+    fail 'A2 Decode requires DP × TP = 8. Set DECODE_DP_SIZE=4, DECODE_TP_SIZE=2 for this recipe.'
 for name in PREFILL_PORT DECODE_PORT PROXY_PORT DP_RPC_PORT; do
     (( ${!name} <= 65535 )) || fail "$name must be at most 65535"
 done
