@@ -10,6 +10,7 @@ export HCCL_OP_EXPANSION_MODE=AIV
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_RT_VISIBLE_DEVICES="$1"
 export HCCL_INTRA_ROCE_ENABLE=1
+export ACLNN_CACHE_LIMIT="${ACLNN_CACHE_LIMIT:-100000}"
 
 parallel_args=(--tensor-parallel-size "$7" --prefill-context-parallel-size "$8")
 if (( $3 > 1 )); then

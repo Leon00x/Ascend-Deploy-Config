@@ -10,6 +10,7 @@ export HCCL_OP_EXPANSION_MODE=AIV
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export ASCEND_RT_VISIBLE_DEVICES="$1"
 export HCCL_INTRA_ROCE_ENABLE=1
+export ACLNN_CACHE_LIMIT="${ACLNN_CACHE_LIMIT:-100000}"
 
 parallel_args=(--tensor-parallel-size "$7" --prefill-context-parallel-size "$8")
 if (( $3 > 1 )); then
@@ -50,7 +51,7 @@ defaults=(
     --gpu-memory-utilization 0.97
     --kv-cache-memory-bytes 4600000000
     --quantization ascend
-    --speculative-config '{"num_speculative_tokens":5,"method":"dspark","enforce_eager":true}'
+    --speculative-config '{"num_speculative_tokens":5,"method":"dspark","enforce_eager":false}'
     --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
     --kv-transfer-config "$kv_transfer_config"
     --engram-config '{"cpu_offload":true,"dp_shared_memory":true}'

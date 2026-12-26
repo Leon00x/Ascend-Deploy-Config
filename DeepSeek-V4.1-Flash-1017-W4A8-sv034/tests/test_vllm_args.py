@@ -25,7 +25,8 @@ class EngineArguments(unittest.TestCase):
             "MODEL_PATH": "/sfs/model/weight",
         }
         stub = self.temp / "vllm"
-        stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CAPTURE"\n')
+        stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CAPTURE"\n'
+                        'printf "%s" "$ACLNN_CACHE_LIMIT" > "$CAPTURE.aclnn"\n')
         stub.chmod(0o755)
 
     def argv(self, role, *overrides):
@@ -52,6 +53,25 @@ class EngineArguments(unittest.TestCase):
                 i += 1
             result[flag] = value
         return result
+
+    def test_aclnn_cache_limit(self):
+        for role in ("p", "d"):
+            for value, expected in ((None, "100000"), ("", "100000"), ("80000", "80000")):
+                with self.subTest(role=role, value=value):
+                    if value is None:
+                        self.env.pop("ACLNN_CACHE_LIMIT", None)
+                    else:
+                        self.env["ACLNN_CACHE_LIMIT"] = value
+                    self.argv(role)
+                    self.assertEqual((self.temp / "argv.aclnn").read_text(), expected)
+
+    def test_dspark_execution_defaults(self):
+        prefill = self.engine("p")
+        decode = self.engine("d")
+        self.assertIn("--enforce-eager", prefill)
+        self.assertNotIn("enforce_eager", prefill["--speculative-config"])
+        self.assertIs(decode["--speculative-config"]["enforce_eager"], False)
+        self.assertEqual(decode["--compilation-config"]["cudagraph_mode"], "FULL_DECODE_ONLY")
 
     def test_guide_commands_match_defaults(self):
         guide = (ROOT / "deploy-guide-v034.md").read_text()

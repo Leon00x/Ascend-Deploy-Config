@@ -1,8 +1,8 @@
 # DeepSeek V4.1 Flash W4A8 · ModelArts 部署交接
 
-更新于 2026-12-25 · [代码仓库](https://github.com/Leon00x/Ascend-Deploy-Config) · 分支 `main`
+更新于 2026-12-26 · [代码仓库](https://github.com/Leon00x/Ascend-Deploy-Config) · 分支 `main`
 
-**保留 sv034 作为压测基线，单独验证 sv035。** 两版都使用两台 Atlas A2，每台 8 张 NPU，P 负责预填充，D 负责解码。sv035 沿用 sv034 的 TP2 拓扑，重点验证 1214 权重、自动 KV 容量、P 端 8192 和 D 端 DSpark 图执行。
+**以 12 月 20 日的 sv034 压测报告为基线，分别验证当前 sv034 和 sv035。** 两版都使用两台 Atlas A2，每台 8 张 NPU，P 负责预填充，D 负责解码。sv035 沿用 sv034 的 TP2 拓扑，重点验证 1214 权重、自动 KV 容量、P 端 8192 和 D 端 DSpark 图执行。
 
 ## 1. 接手时先看这里
 
@@ -33,8 +33,8 @@ git diff f0f3dfb -- DeepSeek-V4.1-Flash-1017-W4A8-sv034/ DeepSeek-V4.1-Flash-121
 | P 端 MegaMoE | `enable_fused_mc2=2` | `enable_fused_mc2=2` |
 | P / D 显存利用率参数 | `0.97` / `0.97` | `0.92` / `0.95` |
 | P / D KV Cache | 固定 `4900000000` / `4600000000` 字节 | 两端自动测算 |
-| D 端 DSpark `enforce_eager` | `true` | `false` |
-| P / D `ACLNN_CACHE_LIMIT` | 模板未设置 | 默认 `100000`，可通过环境变量覆盖 |
+| D 端 DSpark `enforce_eager` | `false` | `false` |
+| P / D `ACLNN_CACHE_LIMIT` | 默认 `100000`，可通过环境变量覆盖 | 默认 `100000`，可通过环境变量覆盖 |
 | 代理 / DP RPC / 指标端口 | `8000` / `29500` / `9100` | `2999` / `12321` / `9100` |
 
 两版都使用 Model Runner V2、PP1、最大上下文 1,048,576 token 和 DSpark 步长 5。升级 sv035 时，在 ModelArts 两个单元同步更新五个拓扑变量和启动命令，移除旧的 `--kv-cache-memory-bytes`。显式指定该参数会覆盖自动分配策略。
@@ -61,7 +61,7 @@ sv035 按[官方 A2 教程第 4.1 节](https://docs.vllm.ai/projects/ascend/en/v
 
 ## 5. 验证记录与下一步
 
-2026-12-23 在 Python 3.12 隔离环境复测，sv034 通过 28 项，sv035 通过 31 项。sv035 另用模拟引擎、HTTP 响应、代理和指标进程验证了默认入口、五个 rank 的设备和端口分配、代理后端列表及采集数量。真实权重加载、RDMA 和性能仍需实机验收。
+2026-12-26 在 Python 3.12 隔离环境复测，sv034 通过 30 项，sv035 通过 31 项。sv035 另用模拟引擎、HTTP 响应、代理和指标进程验证了默认入口、五个 rank 的设备和端口分配、代理后端列表及采集数量。真实权重加载、RDMA 和性能仍需实机验收。
 
 从仓库根目录用 `uv` 创建临时隔离环境并运行测试。已有 Python 3.12 虚拟环境时，也可安装下列五个依赖后，在各版本目录运行 `python -B -m unittest discover -s tests`。
 
@@ -73,6 +73,8 @@ uv run --directory DeepSeek-V4.1-Flash-1214-W4A8-sv035 --isolated --no-project -
 ```
 
 ### sv034 基线复测
+
+与 `f0f3dfb` 相比，当前 sv034 的 P、D 模板新增 `ACLNN_CACHE_LIMIT` 默认值 `100000`，D 端 DSpark 的 `enforce_eager` 从 `true` 改为 `false`。复测时记录两端实际环境变量，更新 ModelArts 已保存的 D 端 `--speculative-config`，并检查草稿模型捕图日志。
 
 - [ ] 记录镜像摘要、权重版本、脚本差异、驱动和固件、启动命令及环境变量。保留旧服务或完整回退配置。按指南第 2、3 节核对两端各 8 卡和六项探针。
 - [ ] 先从 P 容器请求代理，再从 ModelArts 业务入口验证。连续发送相同长前缀，每次更换 `X-Request-Id`，核对 P 日志与 `usage.prompt_tokens_details.cached_tokens`。流式请求加 `"stream_options":{"include_usage":true}` 并检查末尾 usage 帧。

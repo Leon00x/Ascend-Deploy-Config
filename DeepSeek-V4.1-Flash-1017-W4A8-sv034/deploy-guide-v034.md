@@ -170,6 +170,8 @@ deepseek-v4.1-flash-1017-w4a8/    ← SFS 选这一层
 
 升级前备份两端的脚本、镜像地址、环境变量、启动命令和探针命令。清除指向旧目录的 `SCRIPTS_DIR`、`PROXY_SCRIPT`，入口脚本会自动从自身所在目录加载其他脚本。
 
+更新两端模板后，检查 ModelArts 已保存的 D 端启动命令。若显式传入 `--speculative-config`，请按第 3 节更新完整 JSON，将 `enforce_eager` 设为 `false`，否则旧值会覆盖模板默认值。启动后从 D 端日志核实 DSpark 草稿模型是否成功捕图。
+
 ## 2. P 节点配置
 
 在 ModelArts 页面选择「多角色分离」。P 单元的单元副本数和单副本资源实例数均填 `1`，每实例分配 8 张 NPU，保留平台注入的 `GLOBAL_RANK_TABLE_FILE_PATH`。[ModelArts 多机 PD 分离配置](https://support.huaweicloud.com/inference-modelarts/inference2.0-modelarts-0086.html)
@@ -183,6 +185,7 @@ deepseek-v4.1-flash-1017-w4a8/    ← SFS 选这一层
 | `PREFILL_PCP_SIZE` | `4` |
 | `DECODE_DP_SIZE` | `4` |
 | `DECODE_TP_SIZE` | `2` |
+| `ACLNN_CACHE_LIMIT` | 可选，默认 `100000`，可通过环境变量覆盖。 |
 | `NODE_ROLE` | `prefill` |
 | `MODEL_PATH` | **必填**。OBS 挂载填 `/weight/`，SFS 挂载填 `/sfs/model/weight`。 |
 | `ENABLE_PREFILL_AFFINITY` | 可选，默认 `0`。仅 P 端设置，填 `1` 开启会话亲和。 |
@@ -251,6 +254,7 @@ P 端代理（`8000`）将请求交给本机 P 引擎（`8001`）预填充，再
 | `PREFILL_PCP_SIZE` | `4` |
 | `DECODE_DP_SIZE` | `4` |
 | `DECODE_TP_SIZE` | `2` |
+| `ACLNN_CACHE_LIMIT` | 可选，默认 `100000`，可通过环境变量覆盖。 |
 | `NODE_ROLE` | `decode` |
 | `MODEL_PATH` | **必填**。OBS 挂载填 `/weight/`，SFS 挂载填 `/sfs/model/weight`。 |
 | `ENABLE_MEMCACHE_POOL` | `0`（默认，关闭池化）。启用时 P、D 两个单元都填 `1`。 |
@@ -262,13 +266,13 @@ P 端代理（`8000`）将请求交给本机 P 引擎（`8001`）预填充，再
 **SFS 挂载**
 
 ```bash
-bash /sfs/scriptsv034/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 512 --max-num-seqs 72 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4600000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"enforce_eager":true}'
+bash /sfs/scriptsv034/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 512 --max-num-seqs 72 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4600000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"enforce_eager":false}'
 ```
 
 **OBS 挂载**
 
 ```bash
-bash /code/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 512 --max-num-seqs 72 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4600000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"enforce_eager":true}'
+bash /code/entrypoint.sh --max-model-len 1048576 --max-num-batched-tokens 512 --max-num-seqs 72 --gpu-memory-utilization 0.97 --kv-cache-memory-bytes 4600000000 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"enforce_eager":false}'
 ```
 
 ### 健康检查
