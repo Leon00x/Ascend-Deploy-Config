@@ -1,8 +1,8 @@
 # DeepSeek V4.1 Flash W4A8 · ModelArts 部署交接
 
-更新于 2026-12-26 · [代码仓库](https://github.com/Leon00x/Ascend-Deploy-Config) · 分支 `main`
+更新于 2026-12-27 · [代码仓库](https://github.com/Leon00x/Ascend-Deploy-Config) · 分支 `main`
 
-**以 12 月 20 日的 sv034 压测报告为基线，分别验证当前 sv034 和 sv035。** 两版都使用两台 Atlas A2，每台 8 张 NPU，P 负责预填充，D 负责解码。sv035 沿用 sv034 的 TP2 拓扑，重点验证 1214 权重、自动 KV 容量、P 端 8192 和 D 端 DSpark 图执行。
+**香港局点 T 证券客户已完成 1017 / sv034 和 1214 / sv035 两版压测。** 第 5 节按相同档位对比 sv034 重新部署后的第二轮与 sv035。12 月 20 日的 sv034 直接启动报告另作历史基线。两版都使用两台 Atlas A2，每台 8 张 NPU，P 负责预填充，D 负责解码。
 
 ## 1. 接手时先看这里
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Git 基线 | [f0f3dfb](https://github.com/Leon00x/Ascend-Deploy-Config/commit/f0f3dfb8874d6a5c4a3e85fb5718b12ad8255069) 已归档 sv034 直接启动压测数据，保留 sv035 调整前的配置 | 运行下方命令核对本地工作树与基线的差异 |
 | [sv034 指南](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/deploy-guide-v034.md) · [脚本](./DeepSeek-V4.1-Flash-1017-W4A8-sv034/scriptsv034/) | 1017 权重，TP2，会话亲和默认关闭 | 对照 [12 月 20 日直接启动报告](./测试数据/DeepSeek-V4.1-Flash-W4A8-sv034-直接启动性能测试报告-2026-12-20.md) 复测 |
-| [sv035 指南](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/deploy-guide-v035.md) · [脚本](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/scriptsv035/) | 1214 权重，TP2，会话亲和默认关闭 | 单独验证镜像、权重加载和新版代理 |
+| [sv035 指南](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/deploy-guide-v035.md) · [脚本](./DeepSeek-V4.1-Flash-1214-W4A8-sv035/scriptsv035/) | 1214 权重，TP2，会话亲和默认关闭 | 查阅 [香港局点 1214 压测报告](./测试数据/DeepSeek-V4.1-Flash-1214-W4A8-sv035-香港局点-T证券客户-性能测试报告-2026-12-27.md)，复核 KV 容量和捕图日志 |
 
 ```bash
 git status --short --branch --untracked-files=all
@@ -61,7 +61,7 @@ sv035 按[官方 A2 教程第 4.1 节](https://docs.vllm.ai/projects/ascend/en/v
 
 ## 5. 验证记录与下一步
 
-2026-12-26 在 Python 3.12 隔离环境复测，sv034 通过 30 项，sv035 通过 31 项。sv035 另用模拟引擎、HTTP 响应、代理和指标进程验证了默认入口、五个 rank 的设备和端口分配、代理后端列表及采集数量。真实权重加载、RDMA 和性能仍需实机验收。
+2026-12-26 在 Python 3.12 隔离环境复测，sv034 通过 30 项，sv035 通过 31 项。sv035 另用模拟引擎、HTTP 响应、代理和指标进程验证了默认入口、五个 rank 的设备和端口分配、代理后端列表及采集数量。香港局点的实机压测结果见下文。RDMA、1M 上下文容量和 DSpark 捕图仍需结合运行日志验收。
 
 从仓库根目录用 `uv` 创建临时隔离环境并运行测试。已有 Python 3.12 虚拟环境时，也可安装下列五个依赖后，在各版本目录运行 `python -B -m unittest discover -s tests`。
 
@@ -72,9 +72,26 @@ uv run --directory DeepSeek-V4.1-Flash-1214-W4A8-sv035 --isolated --no-project -
   --with prometheus-client,httpx,regex,fastapi,uvicorn python -B -m unittest discover -s tests
 ```
 
-### sv034 基线复测
+### sv034 香港局点 · T 证券客户
 
-与 `f0f3dfb` 相比，当前 sv034 的 P、D 模板新增 `ACLNN_CACHE_LIMIT` 默认值 `100000`，D 端 DSpark 的 `enforce_eager` 从 `true` 改为 `false`。复测时记录两端实际环境变量，更新 ModelArts 已保存的 D 端 `--speculative-config`，并检查草稿模型捕图日志。
+[2026-12-26 两轮性能测试报告](./测试数据/DeepSeek-V4.1-Flash-W4A8-sv034-香港局点-T证券客户-两轮性能测试报告-2026-12-26.md) 记录了香港局点重新部署前后的结果。第一轮完成 20 档 cold 和 2 次单请求测试，共 322 个正式请求。第二轮完成 24 档 cold、24 档 cache90 和 5 档 69.5k 工作负载，共 892 个正式请求。两轮纳入统计的请求全部成功。
+
+两轮可直接对比的 20 档 cold 输出吞吐均有提升，变化中位数为 **+39.2%**，平均 TPOT 的变化中位数为 **−32.2%**。重部署前已同步 `f208d3a` 的两项模板改动，P、D 默认 `ACLNN_CACHE_LIMIT=100000`，D 端 DSpark 默认 `enforce_eager=false`。两轮结果无法单独量化任一参数的影响，草稿模型捕图情况仍需查运行日志确认。
+
+### sv035 香港局点 · T 证券客户
+
+[2026-12-27 性能测试报告](./测试数据/DeepSeek-V4.1-Flash-1214-W4A8-sv035-香港局点-T证券客户-性能测试报告-2026-12-27.md) 记录了升级到 1214 权重和 `v0.35.0rc1` 镜像后的结果。53 档全部完成，892 个正式请求全部成功，另有 262 个预热请求。下表按各档输出吞吐相对同局点 sv034 第二轮的变化计算中位数。
+
+| 场景 | 吞吐提升档数 / 总档数 | 吞吐变化中位数 |
+| --- | ---: | ---: |
+| cold | 6 / 24 | −7.0% |
+| cache90 | 10 / 24 | −1.7% |
+| 69.5k 输入、658 输出 | 4 / 5 | +10.1% |
+| 全部 | 20 / 53 | −3.4% |
+
+69.5k 输入、并发 32 时，输出吞吐从 442.6 升至 667.1 tok/s，平均 TTFT 从 20.8 秒降至 7.5 秒，平均 TPOT 从 16.38 升至 21.27 毫秒。权重、镜像、P 端 token 预算和 KV 分配策略均有变化，单批测试无法分离各项改动的影响。
+
+### sv034 基线复测
 
 - [ ] 记录镜像摘要、权重版本、脚本差异、驱动和固件、启动命令及环境变量。保留旧服务或完整回退配置。按指南第 2、3 节核对两端各 8 卡和六项探针。
 - [ ] 先从 P 容器请求代理，再从 ModelArts 业务入口验证。连续发送相同长前缀，每次更换 `X-Request-Id`，核对 P 日志与 `usage.prompt_tokens_details.cached_tokens`。流式请求加 `"stream_options":{"include_usage":true}` 并检查末尾 usage 帧。
@@ -86,7 +103,8 @@ uv run --directory DeepSeek-V4.1-Flash-1214-W4A8-sv035 --isolated --no-project -
 - [ ] 按指南验证 1214 权重加载、P 的 1 个引擎和 D 的 4 个引擎就绪、代理流式和非流式推理。记录两端自动分配的 KV 容量、1M 上下文容量检查和 HBM 峰值。
 - [ ] 核对 P 端 MegaMoE 和 D 端 DSpark 捕图日志。若 P 端显存不足，先改回 4096 复测。若 D 端捕图失败，单独将 DSpark 的 `enforce_eager` 改回 `true`。
 - [ ] 历史四个 D rank 样本共 49 个指标族，合并后 224,487 字节，去掉 HELP 后 219,145 字节。重新测四个 D rank 的响应大小和裁剪数，确认关键指标在 AOM 可见。
-- [ ] 先用直传复测 sv034 的 48 组常规场景和 69,500 输入、658 输出、约 85% 缓存命中的五档并发，比较 TTFT、TPOT、输出吞吐和错误率。另测池化时检查 MetaService、D 启动顺序和 DRAM 命中。
+- [x] 香港局点已完成 48 组常规场景和 69,500 输入、658 输出、约 85% 缓存命中的五档并发测试，并与 sv034 第二轮对比。
+- [ ] 另测池化时检查 MetaService、D 启动顺序和 DRAM 命中。
 
 ### Engram 故障留档
 
